@@ -1,0 +1,240 @@
+// Cuentas: meses de cobro a cobro, totales, repetidos, pagos fijos e ideas.
+// Los importes van siempre en céntimos. Las fechas, como "AAAA-MM-DD".
+(function (CH) {
+  'use strict';
+
+  var DIA = 86400000;
+  function aDias(f) { return Math.round(Date.parse(f + 'T00:00:00Z') / DIA); }
+  function deDias(n) { return new Date(n * DIA).toISOString().slice(0, 10); }
+  CH.aDias = aDias;
+  CH.deDias = deDias;
+
+  CH.hoy = function () {
+    var d = new Date();
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
+
+  function sumarMeses(f, n) {
+    var p = f.split('-').map(Number);
+    var ultimo = new Date(Date.UTC(p[0], p[1] - 1 + n + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(p[0], p[1] - 1 + n, Math.min(p[2], ultimo))).toISOString().slice(0, 10);
+  }
+
+  CH.euros = function (cent, sinDecimales) {
+    var n = Math.abs(cent) / 100;
+    var partes = n.toFixed(sinDecimales ? 0 : 2).split('.');
+    var entero = partes[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (cent < 0 ? '−' : '') + entero + (partes[1] ? ',' + partes[1] : '') + ' €';
+  };
+
+  var NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  CH.fechaLarga = function (f) {
+    var p = f.split('-').map(Number);
+    return p[2] + ' de ' + NOMBRES_MES[p[1] - 1];
+  };
+  CH.fechaCorta = function (f) {
+    var p = f.split('-').map(Number);
+    return p[2] + ' ' + NOMBRES_MES[p[1] - 1].slice(0, 3) + (p[0] !== Number(CH.hoy().slice(0, 4)) ? ' ' + p[0] : '');
+  };
+
+  CH.esCobro = function (m, cobros) {
+    return m.importe > 0 && m.cat === 'ingreso' && cobros.indexOf(CH.claveComercio(m.concepto)) >= 0;
+  };
+
+  // Un mes empieza con un cobro. Dos cobros cercanos (menos de 20 días) son el mismo mes.
+  CH.periodos = function (movs, cobros) {
+    var inicios = [];
+    movs.filter(function (m) { return CH.esCobro(m, cobros); })
+      .map(function (m) { return m.fecha; }).sort()
+      .forEach(function (f) {
+        if (!inicios.length || aDias(f) - aDias(inicios[inicios.length - 1]) >= 20) inicios.push(f);
+      });
+    return inicios.map(function (f, i) {
+      return { desde: f, hasta: i + 1 < inicios.length ? deDias(aDias(inicios[i + 1]) - 1) : null };
+    });
+  };
+
+  CH.enPeriodo = function (movs, p) {
+    if (!p) return movs.slice();
+    return movs.filter(function (m) { return m.fecha >= p.desde && (!p.hasta || m.fecha <= p.hasta); });
+  };
+
+  // El pago de una tarjeta no cuenta si ya está subido el detalle de esa tarjeta.
+  CH.categoriaReal = function (m, todos) {
+    if (m.cat !== 'tarjeta') return m.cat;
+    var cuenta = /CORTE INGLES|\bE\.?C\.?I\b/.test(CH.normalizar(m.concepto)) ? 'eci' : 'tarjeta';
+    var d = aDias(m.fecha);
+    var hayDetalle = todos.some(function (x) {
+      if (x.cuenta !== cuenta || x.importe >= 0) return false;
+      var dx = aDias(x.fecha);
+      return dx <= d && dx >= d - 45;
+    });
+    return hayDetalle ? 'traspaso' : 'tarjeta';
+  };
+
+  CH.resumen = function (movs, todos) {
+    var entra = 0, sale = 0, porCat = {};
+    movs.forEach(function (m) {
+      var c = CH.categoriaReal(m, todos);
+      if (c === 'traspaso') return;
+      if (c === 'ingreso') { entra += m.importe; return; }
+      porCat[c] = (porCat[c] || 0) - m.importe; // una devolución resta
+      sale -= m.importe;
+    });
+    return { entra: entra, sale: sale, queda: entra - sale, porCat: porCat };
+  };
+
+  CH.frase = function (r) {
+    if (!r.entra) return 'Todavía no veo dinero que haya entrado en este mes.';
+    if (r.queda < 0) return 'Este mes ha salido más de lo que ha entrado. Conviene mirar en qué.';
+    var parte = r.sale / r.entra;
+    if (parte < 0.5) return 'Vais tranquilos.';
+    if (parte < 0.85) return 'Vais bien. Todavía queda margen.';
+    return 'Queda poco margen. Conviene ir con calma.';
+  };
+
+  function palabras(c) {
+    return CH.claveComercio(c).split(' ').filter(function (p) { return p.length >= 4; });
+  }
+  function seParecen(a, b) {
+    if (a.saldo != null && b.saldo != null && a.saldo === b.saldo) return true;
+    var pb = palabras(b.concepto);
+    return palabras(a.concepto).some(function (p) { return pb.indexOf(p) >= 0; });
+  }
+  function claveExacta(m) {
+    return [m.fecha, m.importe, CH.normalizar(m.concepto), m.saldo == null ? '' : m.saldo, m.cuenta].join('|');
+  }
+
+  // Marca lo que ya estaba guardado. Dos cargos iguales dentro del mismo archivo se respetan.
+  CH.marcarRepetidos = function (nuevos, existentes) {
+    var usados = new Set();
+    var exactos = {};
+    existentes.forEach(function (e, i) { (exactos[claveExacta(e)] = exactos[claveExacta(e)] || []).push(i); });
+    var marcas = nuevos.map(function (n) {
+      var lista = exactos[claveExacta(n)];
+      if (lista && lista.length) { usados.add(lista.shift()); return 'repetido'; }
+      return null;
+    });
+    nuevos.forEach(function (n, i) {
+      if (marcas[i]) return;
+      for (var j = 0; j < existentes.length; j++) {
+        var e = existentes[j];
+        if (!usados.has(j) && e.fecha === n.fecha && e.importe === n.importe && seParecen(n, e)) {
+          usados.add(j); marcas[i] = 'parecido'; return;
+        }
+      }
+    });
+    return marcas;
+  };
+
+  function mediana(v) {
+    var s = v.slice().sort(function (a, b) { return a - b; });
+    return s[Math.floor(s.length / 2)];
+  }
+
+  var RITMOS = [
+    { nombre: 'cada mes', meses: 1, min: 25, max: 35 },
+    { nombre: 'cada dos meses', meses: 2, min: 55, max: 66 },
+    { nombre: 'cada tres meses', meses: 3, min: 82, max: 100 },
+    { nombre: 'cada año', meses: 12, min: 350, max: 380 }
+  ];
+  var NO_AUTOMATICO = ['super', 'restaurantes', 'coche', 'efectivo', 'transporte', 'salud', 'compras', 'ocio', 'traspaso', 'ingreso'];
+
+  // Pagos que se repiten. "marcas" guarda lo que la persona ha marcado o quitado a mano.
+  CH.pagosFijos = function (movs, marcas, hoy) {
+    var grupos = {};
+    movs.forEach(function (m) {
+      if (m.importe >= 0 || m.cat === 'traspaso') return;
+      var k = CH.claveComercio(m.concepto);
+      (grupos[k] = grupos[k] || []).push(m);
+    });
+    var salida = [];
+    Object.keys(grupos).forEach(function (k) {
+      if (marcas[k] === false) return;
+      var g = grupos[k].sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; });
+      var ultimo = g[g.length - 1];
+      var saltos = [];
+      for (var i = 1; i < g.length; i++) {
+        var d = aDias(g[i].fecha) - aDias(g[i - 1].fecha);
+        if (d > 5) saltos.push(d);
+      }
+      var ritmo = null;
+      if (saltos.length) {
+        var med = mediana(saltos);
+        ritmo = RITMOS.filter(function (r) { return med >= r.min && med <= r.max; })[0] || null;
+      }
+      if (marcas[k] !== true) {
+        if (!ritmo || NO_AUTOMATICO.indexOf(ultimo.cat) >= 0) return;
+        var tipico = mediana(g.map(function (m) { return -m.importe; }));
+        if (g.some(function (m) { return Math.abs(-m.importe - tipico) > tipico * 0.35; })) return;
+      }
+      ritmo = ritmo || RITMOS[0];
+      var proximo = sumarMeses(ultimo.fecha, ritmo.meses);
+      // Si lleva dos turnos sin aparecer, se deja de anunciar.
+      if (marcas[k] !== true && aDias(hoy) > aDias(sumarMeses(ultimo.fecha, ritmo.meses * 2))) return;
+      salida.push({ clave: k, concepto: ultimo.concepto, importe: -ultimo.importe, cat: ultimo.cat, ritmo: ritmo.nombre, proximo: proximo, aMano: marcas[k] === true });
+    });
+    return salida.sort(function (a, b) { return a.proximo < b.proximo ? -1 : 1; });
+  };
+
+  // Ideas de ahorro con reglas sencillas. Sin consejos de inversión.
+  CH.ideas = function (estado, periodos, indice) {
+    var todos = estado.movimientos;
+    var p = periodos[indice] || null;
+    var movs = CH.enPeriodo(todos, p);
+    var r = CH.resumen(movs, todos);
+    var nombre = function (id) {
+      var c = estado.categorias.filter(function (x) { return x.id === id; })[0] || CH.ESPECIALES[id];
+      return c ? c.nombre : id;
+    };
+    var ideas = [];
+
+    var iguales = {};
+    movs.forEach(function (m) {
+      if (m.importe >= 0 || ['efectivo', 'transporte', 'restaurantes', 'traspaso'].indexOf(m.cat) >= 0) return;
+      var k = [m.fecha, m.importe, CH.claveComercio(m.concepto), m.cuenta].join('|');
+      (iguales[k] = iguales[k] || []).push(m);
+    });
+    Object.keys(iguales).forEach(function (k) {
+      var g = iguales[k];
+      if (g.length > 1) ideas.push({ icono: '👀', texto: 'Hay ' + g.length + ' cargos iguales de «' + g[0].concepto + '» el ' + CH.fechaLarga(g[0].fecha) + ', de ' + CH.euros(-g[0].importe) + ' cada uno. Conviene mirarlo.' });
+    });
+
+    var comisiones = movs.filter(function (m) { return m.importe < 0 && /COMISION|MANTENIMIENTO (DE )?(LA )?(CUENTA|TARJETA)/.test(CH.normalizar(m.concepto)); });
+    if (comisiones.length) {
+      var tc = comisiones.reduce(function (s, m) { return s - m.importe; }, 0);
+      ideas.push({ icono: '🏦', texto: 'Habéis pagado ' + CH.euros(tc) + ' en comisiones del banco. Podéis preguntar al banco cómo evitarlas.' });
+    }
+
+    if (indice > 0 && p) {
+      var ant = periodos[indice - 1];
+      var ultima = movs.reduce(function (u, m) { return m.fecha > u ? m.fecha : u; }, p.desde);
+      var tope = deDias(aDias(ant.desde) + (aDias(ultima) - aDias(p.desde)));
+      var ra = CH.resumen(CH.enPeriodo(todos, { desde: ant.desde, hasta: tope < ant.hasta ? tope : ant.hasta }), todos);
+      Object.keys(r.porCat)
+        .map(function (c) { return { c: c, mas: r.porCat[c] - (ra.porCat[c] || 0), antes: ra.porCat[c] || 0 }; })
+        .filter(function (x) { return x.antes > 0 && x.mas >= 2000 && x.mas >= x.antes * 0.2; })
+        .sort(function (a, b) { return b.mas - a.mas; }).slice(0, 2)
+        .forEach(function (x) {
+          ideas.push({ icono: '📈', texto: 'En ' + nombre(x.c) + ' lleváis ' + CH.euros(x.mas) + ' más que a estas alturas del mes anterior.' });
+        });
+    }
+
+    var subs = movs.filter(function (m) { return m.cat === 'suscripciones' && m.importe < 0; });
+    if (subs.length) {
+      ideas.push({ icono: '🔁', texto: 'Las suscripciones suman ' + CH.euros(r.porCat.suscripciones || 0) + ' este mes. ¿Las usáis todas?' });
+    }
+
+    var sinOrg = movs.filter(function (m) { return m.cat === 'sin' && m.importe < 0; });
+    if (sinOrg.length) {
+      ideas.push({ icono: '🧩', texto: 'Quedan ' + sinOrg.length + (sinOrg.length === 1 ? ' gasto' : ' gastos') + ' sin organizar (' + CH.euros(r.porCat.sin || 0) + '). Si los ordenáis, el quesito será más exacto.' });
+    }
+
+    var mayor = Object.keys(r.porCat).filter(function (c) { return c !== 'sin' && c !== 'otros' && r.porCat[c] > 0; })
+      .sort(function (a, b) { return r.porCat[b] - r.porCat[a]; })[0];
+    if (mayor && r.sale > 0) {
+      ideas.push({ icono: '🔎', texto: 'Lo que más se lleva es ' + nombre(mayor) + ': ' + CH.euros(r.porCat[mayor]) + ' (' + Math.round(r.porCat[mayor] * 100 / r.sale) + ' de cada 100 € gastados).' });
+    }
+    return ideas;
+  };
+})(globalThis.CH = globalThis.CH || {});

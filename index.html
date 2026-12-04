@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co">
+<title>Cuentas de la Hostia</title>
+<meta name="theme-color" content="#faf6ee">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cuentas">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="iconos/icono-180.png">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💶</text></svg>">
+<link rel="stylesheet" href="css/estilo.css">
+</head>
+<body>
+<header>
+  <button class="marca-app" data-accion="ir" data-id="repaso">Cuentas de la Hostia</button>
+  <button class="mini" id="ajustes" data-accion="ir" data-id="ajustes">⚙️ Ajustes</button>
+</header>
+<div id="demo" class="banda-demo" hidden><span><b>Ejemplo inventado.</b> No son vuestros datos. No se guarda.</span><button class="mini" data-accion="salir-demo">Salir</button></div>
+<div id="aviso" class="banda-aviso" hidden role="status"><span id="aviso-texto"></span><button class="mini" data-accion="cerrar-aviso">Vale</button></div>
+<main></main>
+<nav>
+  <button data-accion="ir" data-id="repaso"><span>🗓️</span>Repaso</button>
+  <button data-accion="ir" data-id="todo"><span>📊</span>Ver todo</button>
+  <button data-accion="ir" data-id="extracto" class="anadir"><span>＋</span>Extracto</button>
+</nav>
+<div id="hoja"></div>
+<script src="js/config.js"></script>
+<script src="js/categorias.js"></script>
+<script src="js/calculos.js"></script>
+<script src="js/lectores.js"></script>
+<script src="js/datos.js"></script>
+<script src="js/graficas.js"></script>
+<script src="js/nube.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
