@@ -195,10 +195,13 @@
       return c ? c.nombre : id;
     };
     var ideas = [];
+    // Pagos que no se pueden negociar: no se proponen como ahorro.
+    var OBLIGADOS = ['vivienda', 'impuestos', 'seguros'];
+    var obligado = function (id) { return OBLIGADOS.indexOf(id) >= 0 || CH.sinPorcentaje(estado.categorias.filter(function (x) { return x.id === id; })[0]); };
 
     var iguales = {};
     movs.forEach(function (m) {
-      if (m.importe >= 0 || ['efectivo', 'transporte', 'restaurantes', 'traspaso'].indexOf(m.cat) >= 0) return;
+      if (m.importe >= 0 || ['efectivo', 'transporte', 'restaurantes', 'traspaso', 'impuestos'].indexOf(m.cat) >= 0) return;
       var k = [m.fecha, m.importe, CH.claveComercio(m.concepto), m.cuenta].join('|');
       (iguales[k] = iguales[k] || []).push(m);
     });
@@ -207,12 +210,6 @@
       if (g.length > 1) ideas.push({ icono: '👀', texto: 'Hay ' + g.length + ' cargos iguales de «' + g[0].concepto + '» el ' + CH.fechaLarga(g[0].fecha) + ', de ' + CH.euros(-g[0].importe) + ' cada uno. Conviene mirarlo.' });
     });
 
-    var comisiones = movs.filter(function (m) { return m.importe < 0 && /COMISION|MANTENIMIENTO (DE )?(LA )?(CUENTA|TARJETA)/.test(CH.normalizar(m.concepto)); });
-    if (comisiones.length) {
-      var tc = comisiones.reduce(function (s, m) { return s - m.importe; }, 0);
-      ideas.push({ icono: '🏦', texto: 'Habéis pagado ' + CH.euros(tc) + ' en comisiones del banco. Podéis preguntar al banco cómo evitarlas.' });
-    }
-
     if (indice > 0 && p) {
       var ant = periodos[indice - 1];
       var ultima = movs.reduce(function (u, m) { return m.fecha > u ? m.fecha : u; }, p.desde);
@@ -220,7 +217,7 @@
       var ra = CH.resumen(CH.enPeriodo(todos, { desde: ant.desde, hasta: tope < ant.hasta ? tope : ant.hasta }), todos);
       Object.keys(r.porCat)
         .map(function (c) { return { c: c, mas: r.porCat[c] - (ra.porCat[c] || 0), antes: ra.porCat[c] || 0 }; })
-        .filter(function (x) { return x.antes > 0 && x.mas >= 2000 && x.mas >= x.antes * 0.2; })
+        .filter(function (x) { return !obligado(x.c) && x.antes > 0 && x.mas >= 2000 && x.mas >= x.antes * 0.2; })
         .sort(function (a, b) { return b.mas - a.mas; }).slice(0, 2)
         .forEach(function (x) {
           ideas.push({ icono: '📈', texto: 'En ' + nombre(x.c) + ' lleváis ' + CH.euros(x.mas) + ' más que a estas alturas del mes anterior.' });
@@ -239,7 +236,7 @@
 
     var fuera = function (id) { return CH.sinPorcentaje(estado.categorias.filter(function (x) { return x.id === id; })[0]); };
     var base = Object.keys(r.porCat).reduce(function (s, c) { return fuera(c) ? s - r.porCat[c] : s; }, r.sale);
-    var mayor = Object.keys(r.porCat).filter(function (c) { return c !== 'sin' && c !== 'otros' && !fuera(c) && r.porCat[c] > 0; })
+    var mayor = Object.keys(r.porCat).filter(function (c) { return c !== 'sin' && c !== 'otros' && !obligado(c) && r.porCat[c] > 0; })
       .sort(function (a, b) { return r.porCat[b] - r.porCat[a]; })[0];
     if (mayor && base > 0) {
       ideas.push({ icono: '🔎', texto: 'Lo que más se lleva es ' + nombre(mayor) + ': ' + CH.euros(r.porCat[mayor]) + ' (' + Math.round(r.porCat[mayor] * 100 / base) + ' de cada 100 € gastados).' });

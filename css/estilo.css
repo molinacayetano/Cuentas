@@ -164,3 +164,8 @@ nav button.anadir { background: var(--verde); color: var(--sobre); }
 .iconos button.activo { border: 3px solid var(--texto); }
 /* Los colores oscuros de las categorías se aclaran para verse sobre azul marino. */
 .trozo, .punto, .rio path, .rio rect { filter: brightness(1.2); }
+
+.grupos { display: flex; gap: .4rem; margin-bottom: .6rem; flex-wrap: wrap; }
+.grupos .activo { background: var(--verde); color: var(--sobre); border-color: var(--verde); }
+.bloque summary { display: flex; justify-content: space-between; gap: .6rem; padding: .7rem 0; border-bottom: 1px solid var(--linea); cursor: pointer; }
+.bloque summary span { color: var(--suave); white-space: nowrap; }

@@ -7,7 +7,7 @@
   var S = {
     estado: carga.estado, real: null, demo: false,
     vista: 'repaso', paso: 0, mes: null, idea: 0,
-    hoja: null, subida: null, buscar: '',
+    hoja: null, subida: null, buscar: '', grupo: 'mes',
     aviso: carga.error ? 'No he podido leer lo guardado. Lo he apartado sin borrarlo. Si tenéis una copia, recuperadla en Ajustes.' : ''
   };
 
@@ -198,12 +198,38 @@
       '<section class="tarjeta"><h2>El río del dinero</h2>' + (CH.rio(c.r.entra, itemsCortos(c.items), c.p ? c.r.queda : 0) && c.p ? CH.rio(c.r.entra, itemsCortos(c.items), c.r.queda) + '<p class="pista">Cuanto más ancha la banda, más dinero.</p>' : '<p class="vacio">Saldrá cuando elijáis vuestro cobro.</p>') + '</section>' +
       '<section class="tarjeta"><h2>Pagos fijos y suscripciones</h2>' + bloqueFijos(0) + '</section>' +
       '<section class="tarjeta"><h2>Ideas para ahorrar</h2>' + (ideas.length ? '<ul class="ideas">' + ideas.map(function (i) { return '<li><span>' + i.icono + '</span><p>' + esc(i.texto) + '</p></li>'; }).join('') + '</ul>' : '<p class="vacio">Cuando haya más datos, aquí saldrán ideas.</p>') + '</section>' +
-      '<section class="tarjeta ancha"><h2>Todos los movimientos</h2><input type="search" id="buscar" placeholder="Buscar: por ejemplo, farmacia" value="' + esc(S.buscar) + '"><div id="movs">' + listaMovs(filtrados(c)) + '</div></section></div>';
+      '<section class="tarjeta ancha"><h2>Todos los movimientos</h2><div class="grupos">' + [['mes', 'Por mes'], ['semana', 'Por semana'], ['dia', 'Por día']].map(function (g) {
+        return '<button class="mini' + (S.grupo === g[0] ? ' activo' : '') + '" data-accion="grupo" data-id="' + g[0] + '">' + g[1] + '</button>';
+      }).join('') + '</div><input type="search" id="buscar" placeholder="Buscar: por ejemplo, farmacia" value="' + esc(S.buscar) + '"><div id="movs">' + agrupados() + '</div></section></div>';
   }
 
-  function filtrados(c) {
-    var q = CH.normalizar(S.buscar);
-    return q ? c.movs.filter(function (m) { return CH.normalizar(m.concepto + ' ' + categoria(m.cat).nombre).indexOf(q) >= 0; }) : c.movs;
+  // Todo lo guardado, en bloques que se abren y cierran. El más reciente sale abierto.
+  function agrupados() {
+    var bloques = [], porClave = {};
+    filtrados().slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).forEach(function (m) {
+      var clave = m.fecha, titulo = CH.fechaLarga(m.fecha);
+      if (S.grupo === 'mes') {
+        clave = m.fecha.slice(0, 7);
+        titulo = CH.fechaLarga(m.fecha).split(' de ')[1];
+        titulo = titulo.charAt(0).toUpperCase() + titulo.slice(1) + ' ' + m.fecha.slice(0, 4);
+      } else if (S.grupo === 'semana') {
+        var d = CH.aDias(m.fecha), lunes = d - (new Date(m.fecha + 'T00:00:00Z').getUTCDay() + 6) % 7;
+        clave = CH.deDias(lunes);
+        titulo = 'Del ' + CH.fechaLarga(clave) + ' al ' + CH.fechaLarga(CH.deDias(lunes + 6));
+      }
+      if (!porClave[clave]) bloques.push(porClave[clave] = { titulo: titulo, movs: [] });
+      porClave[clave].movs.push(m);
+    });
+    if (!bloques.length) return listaMovs([]);
+    return bloques.map(function (b, n) {
+      var gastado = CH.resumen(b.movs, S.estado.movimientos).sale;
+      return '<details class="bloque"' + (n === 0 || S.buscar ? ' open' : '') + '><summary><b>' + b.titulo + '</b><span>Gastado ' + CH.euros(gastado) + '</span></summary>' + listaMovs(b.movs) + '</details>';
+    }).join('');
+  }
+
+  function filtrados() {
+    var q = CH.normalizar(S.buscar), todos = S.estado.movimientos;
+    return q ? todos.filter(function (m) { return CH.normalizar(m.concepto + ' ' + categoria(m.cat).nombre).indexOf(q) >= 0; }) : todos;
   }
 
   /* ---------- Añadir extracto ---------- */
@@ -349,6 +375,7 @@
       bloqueNube() + '<button class="boton ancho" data-accion="copia">Guardar una copia</button>' +
       '<label class="boton ancho">Recuperar una copia<input type="file" id="recuperar" accept=".json" hidden></label></section>' +
       '<section class="tarjeta"><h2>Recordatorio semanal</h2><p class="vacio">Pendiente. Llegará cuando la app esté en internet.</p></section>' +
+      '<section class="tarjeta"><h2>Borrar lo antiguo</h2><p>Se borran los movimientos hasta el día que elijáis, ese incluido.</p><input type="date" id="hasta" aria-label="Borrar hasta este día"><button class="boton ancho peligro" data-accion="borrar-hasta">Borrar hasta ese día</button></section>' +
       '<section class="tarjeta"><h2>Empezar de cero</h2><button class="boton ancho peligro" data-accion="borrar-todo">Borrar todos los datos</button></section>';
   }
 
@@ -487,6 +514,7 @@
     paso: function (id) { S.paso = Math.max(0, Math.min(3, +id)); },
     'otra-idea': function () { S.idea++; },
     mes: function (id) { S.mes = +id; },
+    grupo: function (id) { S.grupo = id; },
     rueda: function () { S.hoja = { tipo: 'rueda' }; },
     // Se cambia solo lo necesario para que la hoja no salte arriba.
     trozo: function (id) {
@@ -603,6 +631,14 @@
         S.estado.movimientos = S.estado.movimientos.filter(function (m) { return m.archivo !== id; });
       });
     },
+    'borrar-hasta': function () {
+      var f = $('#hasta').value;
+      var n = f ? S.estado.movimientos.filter(function (m) { return m.fecha <= f; }).length : 0;
+      if (!n) { S.aviso = f ? 'No hay movimientos hasta ese día.' : 'Elegid primero el día.'; return; }
+      confirmar('¿Borrar ' + n + (n === 1 ? ' movimiento?' : ' movimientos?'), 'Son los del ' + CH.fechaLarga(f) + ' y anteriores. No se puede deshacer. Guardad antes una copia.', 'Sí, borrar', function () {
+        S.estado.movimientos = S.estado.movimientos.filter(function (m) { return m.fecha > f; });
+      });
+    },
     copia: function () { CH.descargarCopia(S.demo ? S.real : S.estado); },
     resolver: function (id) { salirDemo(); nube.resolver(id); },
     sincronizar: function () { nube.sincronizar(); },
@@ -622,7 +658,7 @@
     var b = ev.target.closest('[data-accion]');
     if (!b || b.disabled) return;
     var accion = ACCIONES[b.dataset.accion];
-    if (S.demo && !nube.conflicto && /^(copia|borrar-todo)$/.test(b.dataset.accion)) { S.aviso = 'Esto es un ejemplo. Salid del ejemplo primero.'; pintar(); return; }
+    if (S.demo && !nube.conflicto && /^(copia|borrar-todo|borrar-hasta)$/.test(b.dataset.accion)) { S.aviso = 'Esto es un ejemplo. Salid del ejemplo primero.'; pintar(); return; }
     if (accion && accion(b.dataset.id) !== false) pintar();
   });
 
@@ -662,7 +698,7 @@
   document.addEventListener('input', function (ev) {
     if (ev.target.id !== 'buscar') return;
     S.buscar = ev.target.value;
-    $('#movs').innerHTML = listaMovs(filtrados(contexto()));
+    $('#movs').innerHTML = agrupados();
   });
 
   ['dragover', 'drop'].forEach(function (tipo) {
