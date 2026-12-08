@@ -17,6 +17,7 @@
     { id: 'ocio', nombre: 'Ocio y viajes', icono: '✈️', color: '#12A38C' },
     { id: 'impuestos', nombre: 'Impuestos y banco', icono: '🏛️', color: '#6B7A3A' },
     { id: 'efectivo', nombre: 'Efectivo', icono: '💶', color: '#8C6D1F' },
+    { id: 'tabaco', nombre: 'Tabaco', icono: '🚬', color: '#7A6A5A' },
     { id: 'otros', nombre: 'Otros', icono: '📦', color: '#8A8F98', fija: true },
     { id: 'sin', nombre: 'Sin organizar', icono: '❓', color: '#C3C8D0', fija: true }
   ];
@@ -47,7 +48,8 @@
     ['restaurantes', /UBER ?\*? ?EATS|GLOVO|JUST ?EAT|RESTAURANT|\bBAR\b|CAFETERIA|\bCAFE\b|MC ?DONALD|BURGER|TELEPIZZA|DOMINO'?S|STARBUCKS|PIZZERIA|TABERNA|MESON|CERVECERIA|ASADOR|HELADERIA/],
     ['salud', /FARMACIA|\bFCIA\b|CLINICA|DENTAL|DENTISTA|\bOPTICA|HOSPITAL|FISIOTER|PSICOLOG/],
     ['seguros', /\bSEGUROS?\b|MAPFRE|\bAXA\b|ALLIANZ|\bMUTUA\b|LINEA DIRECTA|SANITAS|ADESLAS|\bDKV\b|\bASISA\b|SANTA ?LUCIA|\bOCASO\b|GENERALI|PELAYO|\bCASER\b/],
-    ['super', /MERCADONA|CARREFOUR|\bLIDL\b|\bALDI\b|ALCAMPO|EROSKI|\bCONSUM\b|HIPERCOR|SUPERCOR|AHORRA ?MAS|SUPERMERCAD|\bDIA (RETAIL|SUPER|%)|BONPREU|\bCONDIS\b|\bGADIS\b|\bFROIZ\b|COVIRAN|FRUTERIA|CARNICERIA|PANADERIA|PESCADERIA/],
+    ['tabaco', /\bESTANCO|\bTABACOS?\b|EXPENDEDURIA/],
+    ['super', /PRIMAPRIX|\bHIBER\b|\bBM\b|(^|\bEN )DIA\b(?! DE)|MERCADONA|CARREFOUR|\bLIDL\b|\bALDI\b|ALCAMPO|EROSKI|\bCONSUM\b|HIPERCOR|SUPERCOR|AHORRA ?MAS|SUPERMERCAD|\bDIA (RETAIL|SUPER|%)|BONPREU|\bCONDIS\b|\bGADIS\b|\bFROIZ\b|COVIRAN|FRUTERIA|CARNICERIA|PANADERIA|PESCADERIA/],
     ['coche', /REPSOL|\bCEPSA\b|\bMOEVE\b|\bBP\b|\bSHELL\b|\bGALP\b|PETRONOR|BALLENOIL|PLENOIL|GASOLINERA|ESTACION (DE )?SERVICIO|PARKING|APARCAMIENTO|\bEMPARK\b|PEAJE|AUTOPISTA|\bTALLER|NORAUTO|\bMIDAS\b|\bITV\b|NEUMATICOS/],
     ['transporte', /\bRENFE\b|\bMETRO\b|\bEMT\b|AUTOBUS|\bALSA\b|\bTAXI\b|CABIFY|\bUBER\b|FREE ?NOW|\bBOLT\b/],
     ['impuestos', /COMISION|MANTENIMIENTO (DE )?(LA )?(CUENTA|TARJETA)|CUOTA (DE )?TARJETA|AGENCIA TRIBUTARIA|\bAEAT\b|AYUNTAMIENTO|\bAYTO\b|\bIBI\b|\bTASAS?\b|IMPUESTO|\bINTERESES\b|\bDGT\b|SEGURIDAD SOCIAL|\bTGSS\b/],
@@ -85,12 +87,26 @@
   };
 
   // Devuelve la categoría de un movimiento. "aprendidas" son las correcciones guardadas.
+  // Palabras que no identifican a un comercio.
+  var COMUNES = /^(CALLE|PLAZA|AVDA|AVENIDA|CENTRO|TIENDA|GRUPO|COMERCIAL|SERVICIOS?|PAGO|COMPRA|CUOTA|SAN|SANTA|CASA|NUEVO|NUEVA)$/;
+
+  // Un gasto parecido: mismo primer nombre que otros ya corregidos, y todos en la misma categoría.
+  // Con Bizum y transferencias no, porque ahí el nombre es de una persona.
+  function parecida(clave, texto, aprendidas) {
+    var primera = clave.split(' ')[0];
+    if (/BIZUM|TRANSFERENCIA/.test(texto) || primera.length < 4 || COMUNES.test(primera)) return null;
+    var cats = Object.keys(aprendidas || {}).filter(function (k) { return k.charAt(0) === '-' && k.slice(1).split(' ')[0] === primera; })
+      .map(function (k) { return aprendidas[k]; });
+    return cats.length && cats.every(function (c) { return c === cats[0]; }) ? cats[0] : null;
+  }
+
   CH.clasificar = function (mov, aprendidas) {
     var clave = CH.claveComercio(mov.concepto);
     var signo = mov.importe > 0 ? '+' : '-';
     if (aprendidas && aprendidas[signo + clave]) return aprendidas[signo + clave];
     var base = CH.reglaBase(mov.concepto);
     var t = CH.normalizar(mov.concepto);
+    if (!base && mov.importe < 0) base = parecida(clave, t, aprendidas);
     if (mov.importe > 0) {
       if (mov.cuenta === 'tarjeta' || mov.cuenta === 'eci') {
         // En una tarjeta no entra sueldo: o es su pago o es una devolución.

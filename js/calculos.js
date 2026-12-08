@@ -72,6 +72,13 @@
     return hayDetalle ? 'traspaso' : 'tarjeta';
   };
 
+  // Categorías que suman en las cuentas pero no entran en la rueda ni en los porcentajes.
+  // Si nadie lo ha elegido, la cotización queda fuera.
+  CH.sinPorcentaje = function (c) {
+    if (!c) return false;
+    return typeof c.sinPct === 'boolean' ? c.sinPct : /cotizaci/i.test(c.nombre);
+  };
+
   CH.resumen = function (movs, todos) {
     var entra = 0, sale = 0, porCat = {};
     movs.forEach(function (m) {
@@ -230,10 +237,12 @@
       ideas.push({ icono: '🧩', texto: 'Quedan ' + sinOrg.length + (sinOrg.length === 1 ? ' gasto' : ' gastos') + ' sin organizar (' + CH.euros(r.porCat.sin || 0) + '). Si los ordenáis, el quesito será más exacto.' });
     }
 
-    var mayor = Object.keys(r.porCat).filter(function (c) { return c !== 'sin' && c !== 'otros' && r.porCat[c] > 0; })
+    var fuera = function (id) { return CH.sinPorcentaje(estado.categorias.filter(function (x) { return x.id === id; })[0]); };
+    var base = Object.keys(r.porCat).reduce(function (s, c) { return fuera(c) ? s - r.porCat[c] : s; }, r.sale);
+    var mayor = Object.keys(r.porCat).filter(function (c) { return c !== 'sin' && c !== 'otros' && !fuera(c) && r.porCat[c] > 0; })
       .sort(function (a, b) { return r.porCat[b] - r.porCat[a]; })[0];
-    if (mayor && r.sale > 0) {
-      ideas.push({ icono: '🔎', texto: 'Lo que más se lleva es ' + nombre(mayor) + ': ' + CH.euros(r.porCat[mayor]) + ' (' + Math.round(r.porCat[mayor] * 100 / r.sale) + ' de cada 100 € gastados).' });
+    if (mayor && base > 0) {
+      ideas.push({ icono: '🔎', texto: 'Lo que más se lleva es ' + nombre(mayor) + ': ' + CH.euros(r.porCat[mayor]) + ' (' + Math.round(r.porCat[mayor] * 100 / base) + ' de cada 100 € gastados).' });
     }
     return ideas;
   };

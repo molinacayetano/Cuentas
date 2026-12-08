@@ -52,9 +52,9 @@
     var movs = CH.enPeriodo(e.movimientos, p);
     var r = CH.resumen(movs, e.movimientos);
     var items = Object.keys(r.porCat).filter(function (c) { return r.porCat[c] > 0; })
-      .map(function (c) { var k = categoria(c); return { id: c, nombre: k.nombre, icono: k.icono, color: k.color, valor: r.porCat[c] }; })
+      .map(function (c) { var k = categoria(c); return { id: c, nombre: k.nombre, icono: k.icono, color: k.color, valor: r.porCat[c], fuera: CH.sinPorcentaje(k) }; })
       .sort(function (a, b) { return b.valor - a.valor; });
-    var total = items.reduce(function (s, i) { return s + i.valor; }, 0);
+    var total = items.reduce(function (s, i) { return i.fuera ? s : s + i.valor; }, 0);
     var ultima = e.movimientos.reduce(function (u, m) { return m.fecha > u ? m.fecha : u; }, '');
     return { periodos: periodos, indice: indice, p: p, movs: movs, r: r, items: items, total: total, ultima: ultima };
   }
@@ -64,6 +64,8 @@
     if (!c.p.hasta) return 'Desde el cobro del ' + CH.fechaLarga(c.p.desde);
     return 'Del ' + CH.fechaLarga(c.p.desde) + ' al ' + CH.fechaLarga(c.p.hasta);
   }
+
+  function enRueda(items) { return items.filter(function (i) { return !i.fuera; }); }
 
   function itemsCortos(items) {
     if (items.length <= 6) return items;
@@ -76,14 +78,17 @@
   function leyenda(items, total) {
     return '<ul class="leyenda">' + items.map(function (i) {
       return '<li><button data-accion="cat" data-id="' + esc(i.id) + '"><span class="punto" style="background:' + i.color + '"></span><span class="nombre">' +
-        i.icono + ' ' + esc(i.nombre) + '</span><span class="cifra">' + CH.euros(i.valor) + '<small>' + Math.round(i.valor * 100 / total) + ' %</small></span></button></li>';
+        i.icono + ' ' + esc(i.nombre) + '</span><span class="cifra">' + CH.euros(i.valor) + '<small>' + (i.fuera ? 'fuera del %' : Math.round(i.valor * 100 / total) + ' %') + '</small></span></button></li>';
     }).join('') + '</ul>';
   }
 
   function bloqueQuesito(c, corto) {
-    if (!c.total) return '<p class="vacio">Todavía no hay gastos en este mes.</p>';
-    var items = corto ? itemsCortos(c.items) : c.items;
-    return '<div class="reparto"><button class="abrir-rueda" data-accion="rueda" aria-label="Ver la rueda en grande">' + CH.quesito(items, c.total).replace(/ data-accion="cat"/g, '') + '<span>🔍 Ver en grande</span></button>' +
+    if (!c.items.length) return '<p class="vacio">Todavía no hay gastos en este mes.</p>';
+    var dentro = enRueda(c.items), aparte = c.items.filter(function (i) { return i.fuera; });
+    if (corto) dentro = itemsCortos(dentro);
+    var items = dentro.concat(aparte);
+    if (!c.total) return '<div class="reparto">' + leyenda(items, c.total) + '</div>';
+    return '<div class="reparto"><button class="abrir-rueda" data-accion="rueda" aria-label="Ver la rueda en grande">' + CH.quesito(dentro, c.total).replace(/ data-accion="cat"/g, '') + '<span>🔍 Ver en grande</span></button>' +
       leyenda(items, c.total) + '</div><p class="pista">Tocad la rueda para verla en grande, o una categoría para ver sus gastos.</p>';
   }
 
@@ -298,6 +303,7 @@
       var n = { fecha: m.fecha, concepto: m.concepto, importe: invertir ? -m.importe : m.importe, saldo: m.saldo, cuenta: u.cuenta, archivo: u.nombre };
       if (m.duda) n.duda = true;
       n.cat = CH.clasificar(n, S.estado.reglas);
+      if (!CH.ESPECIALES[n.cat] && !S.estado.categorias.some(function (c) { return c.id === n.cat; })) n.cat = 'sin';
       return n;
     });
     var marcas = CH.marcarRepetidos(movs, S.estado.movimientos);
@@ -379,7 +385,7 @@
     var dentro = '';
     if (h.tipo === 'rueda') {
       var cr = contexto();
-      dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
+      dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(enRueda(cr.items), cr.total || 1).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
         leyenda(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="trozo"') + '<div id="detalle"><p class="pista">Tocad un trozo de la rueda o una categoría.</p></div></div>';
     } else if (h.tipo === 'icono') {
       var ci = categoria(h.id);
@@ -389,12 +395,13 @@
     } else if (h.tipo === 'cat') {
       var c = contexto();
       if (h.id === '_resto') {
-        var resto = c.items.slice(5);
+        var resto = enRueda(c.items).slice(5);
         dentro = '<h2>➕ Resto</h2>' + leyenda(resto, c.total);
       } else {
         var k = categoria(h.id);
         var movs = c.movs.filter(function (m) { return CH.categoriaReal(m, S.estado.movimientos) === h.id; });
-        dentro = '<h2>' + k.icono + ' ' + esc(k.nombre) + '</h2><p class="numero medio">' + CH.euros(c.r.porCat[h.id] || 0) + '</p><p class="sub">' + nombrePeriodo(c) + '</p>' + listaMovs(movs);
+        dentro = '<h2>' + k.icono + ' ' + esc(k.nombre) + '</h2><p class="numero medio">' + CH.euros(c.r.porCat[h.id] || 0) + '</p><p class="sub">' + nombrePeriodo(c) + '</p>' +
+          (S.estado.categorias.indexOf(k) >= 0 ? '<button class="boton ancho" data-accion="pct" data-id="' + esc(k.id) + '">' + (CH.sinPorcentaje(k) ? 'Contar en la rueda y el %' : 'Sacar de la rueda y el %') + '</button>' : '') + listaMovs(movs);
       }
     } else if (h.tipo === 'mov') {
       var m = movimiento(h.id);
@@ -485,8 +492,18 @@
       var c = contexto(), i = c.items.filter(function (x) { return x.id === id; })[0];
       if (!i) return false;
       var movs = c.movs.filter(function (m) { return CH.categoriaReal(m, S.estado.movimientos) === id; });
-      var pc = Math.round(i.valor * 100 / c.total) + ' %';
-      $('.rueda-grande .q-titulo').textContent = i.icono + ' ' + pc;
+      var lineas = [''];
+      (i.icono + ' ' + i.nombre).split(' ').forEach(function (p) {
+        var n = lineas.length - 1;
+        if (lineas[n].length > 2 && (lineas[n] + ' ' + p).length > 15) lineas.push(p); else lineas[n] += (lineas[n] ? ' ' : '') + p;
+      });
+      if (lineas.length > 3) lineas = [lineas[0], lineas[1], lineas[2] + '…'];
+      $('.rueda-grande .q-titulo').innerHTML = lineas.map(function (l, n) {
+        return '<tspan x="110" y="' + (100 - (lineas.length - 1 - n) * 14) + '">' + esc(l) + '</tspan>';
+      }).join('');
+      var pie = $('.rueda-grande .q-pc');
+      if (!pie) { pie = document.createElementNS('http://www.w3.org/2000/svg', 'text'); pie.setAttribute('class', 'q-pc'); pie.setAttribute('x', 110); pie.setAttribute('y', 148); $('.rueda-grande .quesito').appendChild(pie); }
+      pie.textContent = i.fuera ? 'fuera del %' : Math.round(i.valor * 100 / c.total) + ' %';
       $('.rueda-grande .q-total').textContent = CH.euros(i.valor, true);
       document.querySelectorAll('.rueda-grande .trozo').forEach(function (t) { t.classList.toggle('on', t.dataset.id === id); t.classList.toggle('apagado', t.dataset.id !== id); });
       $('#detalle').innerHTML = '<h3>' + i.icono + ' ' + esc(i.nombre) + ': ' + CH.euros(i.valor) + '</h3>' + listaMovs(movs);
@@ -499,6 +516,7 @@
       if (ICONOS.concat(S.estado.iconos).indexOf(v) < 0) S.estado.iconos.push(v);
       categoria(S.hoja.id).icono = v; S.hoja = null; guardar();
     },
+    pct: function (id) { var k = categoria(id); k.sinPct = !CH.sinPorcentaje(k); guardar(); },
     cat: function (id) { S.hoja = { tipo: 'cat', id: id }; },
     mov: function (id) { S.hoja = { tipo: 'mov', id: id }; },
     cerrar: function () { S.hoja = null; },
@@ -517,7 +535,10 @@
         S.estado.movimientos.forEach(function (x) { if (claveRegla(x) === regla) x.cat = cat; });
         S.estado.reglas[regla] = cat;
       }
-      m.cat = cat; S.hoja = null; guardar();
+      m.cat = cat; S.hoja = null;
+      // Lo que seguía sin organizar y se parece, se ordena ya.
+      if (!todos || todos.checked) S.estado.movimientos.forEach(function (x) { if (x.cat === 'sin' && x.importe < 0) x.cat = CH.clasificar(x, S.estado.reglas); });
+      guardar();
     },
     devolver: function () { S.hoja = { tipo: 'devolver', id: S.hoja.id }; },
     // Solo cambia este ingreso: no se aprende como regla para otros Bizum.

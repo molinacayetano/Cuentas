@@ -6,7 +6,7 @@
   CH.estadoVacio = function () {
     return {
       version: 1,
-      iconos: [], movimientos: [],
+      conTabaco: true, iconos: [], movimientos: [],
       categorias: JSON.parse(JSON.stringify(CH.CATEGORIAS_INICIALES)),
       reglas: {},
       cobros: [],
@@ -18,6 +18,22 @@
   // El icono se pinta tal cual en la página: se quita todo lo que pueda ser código.
   CH.limpiarIcono = function (t) { return String(t || '').replace(/[<>&"'\s]/g, '').slice(0, 8); };
 
+  // La categoría Tabaco llega una sola vez a quien ya usaba la app. Si la borra, no vuelve.
+  function ponerTabaco(e) {
+    if (e.conTabaco) return;
+    e.conTabaco = true;
+    if (e.categorias.some(function (c) { return c.id === 'tabaco'; })) return;
+    var suya = e.categorias.filter(function (c) { return c.nombre.trim().toLowerCase() === 'tabaco'; })[0];
+    if (suya) {
+      var vieja = suya.id; suya.id = 'tabaco';
+      e.movimientos.forEach(function (m) { if (m.cat === vieja) m.cat = 'tabaco'; });
+      Object.keys(e.reglas || {}).forEach(function (k) { if (e.reglas[k] === vieja) e.reglas[k] = 'tabaco'; });
+      return;
+    }
+    var i = e.categorias.findIndex(function (c) { return c.id === 'otros'; });
+    e.categorias.splice(i < 0 ? e.categorias.length : i, 0, { id: 'tabaco', nombre: 'Tabaco', icono: '🚬', color: '#7A6A5A' });
+  }
+
   CH.validarEstado = function (e) {
     if (!e || e.version !== 1 || !Array.isArray(e.movimientos) || !Array.isArray(e.categorias)) return null;
     var bien = e.movimientos.every(function (m) {
@@ -27,6 +43,7 @@
     });
     if (!bien) return null;
     e.categorias.forEach(function (c) { c.icono = CH.limpiarIcono(c.icono) || '🏷️'; });
+    ponerTabaco(e);
     var base = CH.estadoVacio();
     Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
     e.iconos = (Array.isArray(e.iconos) ? e.iconos : []).map(CH.limpiarIcono).filter(Boolean);
