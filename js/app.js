@@ -11,6 +11,7 @@
     aviso: carga.error ? 'No he podido leer lo guardado. Lo he apartado sin borrarlo. Si tenéis una copia, recuperadla en Ajustes.' : ''
   };
 
+  var ICONOS = '🏠 💡 💧 🔥 📱 🌐 🛒 🥖 🍽️ ☕ 🍺 🚗 ⛽ 🅿️ 🚆 ✈️ 🏖️ 🎬 🎮 🎵 ⚽ 🏋️ 💊 🦷 👓 🛡️ 🔁 🛍️ 👕 👟 💇 🎁 🎓 📚 👶 🐶 🌱 🔧 🛋️ 🏛️ 💶 💳 🐷 ❤️ ⛪ 📦 🏷️ ❓'.split(' ');
   var $ = function (s) { return document.querySelector(s); };
 
   var nube = CH.crearNube({
@@ -82,7 +83,8 @@
   function bloqueQuesito(c, corto) {
     if (!c.total) return '<p class="vacio">Todavía no hay gastos en este mes.</p>';
     var items = corto ? itemsCortos(c.items) : c.items;
-    return '<div class="reparto">' + CH.quesito(items, c.total) + leyenda(items, c.total) + '</div><p class="pista">Tocad una categoría para ver el detalle.</p>';
+    return '<div class="reparto"><button class="abrir-rueda" data-accion="rueda" aria-label="Ver la rueda en grande">' + CH.quesito(items, c.total).replace(/ data-accion="cat"/g, '') + '<span>🔍 Ver en grande</span></button>' +
+      leyenda(items, c.total) + '</div><p class="pista">Tocad la rueda para verla en grande, o una categoría para ver sus gastos.</p>';
   }
 
   function bloqueFijos(limite) {
@@ -231,7 +233,7 @@
     var dudas = u.filas.filter(function (f) { return f.m.duda; }).length;
     var fechas = u.filas.map(function (f) { return f.m.fecha; }).sort();
     return cabeza + error + '<section class="tarjeta"><h2>Revisad antes de guardar</h2><p>He leído <b>' + u.filas.length + '</b> movimientos, del ' + CH.fechaLarga(fechas[0]) + ' al ' + CH.fechaLarga(fechas[fechas.length - 1]) + '.</p>' +
-      (repetidos ? '<p>' + (repetidos === 1 ? '1 ya estaba guardado. No lo repito.' : repetidos + ' ya estaban guardados. No los repito.') + '</p>' : '') +
+      (repetidos ? '<p class="alerta">🔁 ' + (repetidos === u.filas.length ? '<b>Todo esto ya estaba guardado.</b> No hace falta guardar nada.' : repetidos === 1 ? '<b>1 ya estaba guardado.</b> No lo repito.' : '<b>' + repetidos + ' ya estaban guardados.</b> No los repito.') + '</p>' : '') +
       (parecidos ? '<p class="alerta">' + parecidos + ' se parecen a otros ya guardados. Están sin marcar.</p>' : '') +
       (dudas ? '<p class="alerta">En ' + dudas + ' no sé si el dinero entra o sale. Miradlos y pulsad «Cambiar signo» si hace falta.</p>' : '') +
       (u.descartadas ? '<p class="pista">' + u.descartadas + ' líneas del archivo no eran movimientos.</p>' : '') +
@@ -331,8 +333,8 @@
       '<section class="tarjeta"><h2>Vuestro cobro</h2><p>El mes empieza el día que entra.</p>' +
       (e.cobros.length ? '<ul class="lista">' + e.cobros.map(function (k) { return '<li class="fila"><span class="texto"><b>' + esc(k) + '</b></span><button class="mini" data-accion="quitar-cobro" data-id="' + esc(k) + '">Quitar</button></li>'; }).join('') + '</ul>' : '<p class="vacio">Pendiente de elegir.</p>') +
       '<details><summary>Añadir otro cobro</summary>' + elegirCobro() + '</details></section>' +
-      '<section class="tarjeta"><h2>Categorías</h2><ul class="categorias">' + e.categorias.map(function (c) {
-        return '<li><input type="color" value="' + c.color + '" data-cambio="color" data-id="' + esc(c.id) + '" aria-label="Color"><span class="icono">' + c.icono + '</span>' +
+      '<section class="tarjeta"><h2>Categorías</h2><p class="pista">Tocad el icono para cambiarlo.</p><ul class="categorias">' + e.categorias.map(function (c) {
+        return '<li><input type="color" value="' + c.color + '" data-cambio="color" data-id="' + esc(c.id) + '" aria-label="Color"><button class="icono elegir-icono" data-accion="icono" data-id="' + esc(c.id) + '" aria-label="Cambiar icono de ' + esc(c.nombre) + '">' + c.icono + '</button>' +
           (c.fija ? '<span class="texto">' + esc(c.nombre) + '</span>' : '<input type="text" value="' + esc(c.nombre) + '" data-cambio="nombre" data-id="' + esc(c.id) + '" maxlength="30" aria-label="Nombre"><button class="mini" data-accion="borrar-cat" data-id="' + esc(c.id) + '" aria-label="Borrar ' + esc(c.nombre) + '">🗑️</button>') + '</li>';
       }).join('') + '</ul><div class="nueva"><input type="text" id="nueva-cat" placeholder="Nueva categoría" maxlength="30"><button class="boton" data-accion="nueva-cat">Añadir</button></div></section>' +
       '<section class="tarjeta"><h2>Archivos subidos</h2>' + (Object.keys(archivos).length ? '<ul class="lista">' + Object.keys(archivos).map(function (a) {
@@ -375,7 +377,16 @@
     var h = S.hoja;
     if (!h) return '';
     var dentro = '';
-    if (h.tipo === 'cat') {
+    if (h.tipo === 'rueda') {
+      var cr = contexto();
+      dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
+        leyenda(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="trozo"') + '<div id="detalle"><p class="pista">Tocad un trozo de la rueda o una categoría.</p></div></div>';
+    } else if (h.tipo === 'icono') {
+      var ci = categoria(h.id);
+      dentro = '<h2>Icono de ' + esc(ci.nombre) + '</h2><div class="iconos">' + ICONOS.concat(S.estado.iconos).map(function (i) {
+        return '<button data-accion="poner-icono" data-id="' + i + '"' + (i === ci.icono ? ' class="activo"' : '') + '>' + i + '</button>';
+      }).join('') + '</div><div class="nueva"><input type="text" id="otro-icono" maxlength="8" placeholder="U otro emoji" aria-label="Otro emoji"><button class="boton" data-accion="poner-icono">Usar</button></div>';
+    } else if (h.tipo === 'cat') {
       var c = contexto();
       if (h.id === '_resto') {
         var resto = c.items.slice(5);
@@ -398,7 +409,21 @@
         '<button class="boton principal ancho" data-accion="guardar-mov">Guardar categoría</button>' +
         (m.importe < 0 ? '<button class="boton ancho" data-accion="fijo" data-id="' + (esFijo ? 'no' : 'si') + '">' + (esFijo ? 'Quitar de pagos fijos' : 'Es un pago fijo') + '</button>' : '') +
         (m.importe > 0 && m.cat === 'ingreso' ? '<button class="boton ancho" data-accion="mov-cobro">' + (esCobro ? 'Ya no es nuestro cobro' : 'Es nuestro cobro') + '</button>' : '') +
+        (m.devuelve ? '<p class="frase">↩️ Devolución de «' + esc(m.devuelve) + '».</p><button class="boton ancho" data-accion="no-devuelve">No es una devolución</button>' : '') +
+        (m.importe > 0 && !m.devuelve && !esCobro ? '<button class="boton ancho" data-accion="devolver">↩️ Me lo están devolviendo</button>' : '') +
         '<button class="boton ancho peligro" data-accion="borrar-mov">Borrar este movimiento</button>';
+    } else if (h.tipo === 'devolver') {
+      var bz = movimiento(h.id);
+      if (!bz) return '';
+      // Primero las compras de importe más parecido; a igualdad, las más recientes.
+      var compras = S.estado.movimientos.filter(function (x) {
+        var dias = CH.aDias(bz.fecha) - CH.aDias(x.fecha);
+        return x.importe < 0 && x.cat !== 'traspaso' && x.cat !== 'tarjeta' && dias >= -7 && dias <= 90;
+      }).sort(function (a, b) {
+        return Math.abs(-a.importe - bz.importe) - Math.abs(-b.importe - bz.importe) || (a.fecha < b.fecha ? 1 : -1);
+      }).slice(0, 15);
+      dentro = '<h2>¿Qué compra os devuelven?</h2><p>Os han dado <b>' + CH.euros(bz.importe) + '</b>. Arriba salen las compras más parecidas.</p>' +
+        (compras.length ? '<ul class="lista">' + compras.map(function (x) { return filaMov(x).replace('data-accion="mov"', 'data-accion="es-de"'); }).join('') + '</ul>' : '<p class="vacio">No veo ninguna compra de antes. Subid el extracto donde aparece.</p>');
     } else if (h.tipo === 'confirmar') {
       dentro = '<h2>' + esc(h.titulo) + '</h2><p>' + esc(h.texto) + '</p><button class="boton ancho peligro" data-accion="confirmar">' + esc(h.boton) + '</button>';
     }
@@ -454,6 +479,26 @@
     paso: function (id) { S.paso = Math.max(0, Math.min(3, +id)); },
     'otra-idea': function () { S.idea++; },
     mes: function (id) { S.mes = +id; },
+    rueda: function () { S.hoja = { tipo: 'rueda' }; },
+    // Se cambia solo lo necesario para que la hoja no salte arriba.
+    trozo: function (id) {
+      var c = contexto(), i = c.items.filter(function (x) { return x.id === id; })[0];
+      if (!i) return false;
+      var movs = c.movs.filter(function (m) { return CH.categoriaReal(m, S.estado.movimientos) === id; });
+      var pc = Math.round(i.valor * 100 / c.total) + ' %';
+      $('.rueda-grande .q-titulo').textContent = i.icono + ' ' + pc;
+      $('.rueda-grande .q-total').textContent = CH.euros(i.valor, true);
+      document.querySelectorAll('.rueda-grande .trozo').forEach(function (t) { t.classList.toggle('on', t.dataset.id === id); t.classList.toggle('apagado', t.dataset.id !== id); });
+      $('#detalle').innerHTML = '<h3>' + i.icono + ' ' + esc(i.nombre) + ': ' + CH.euros(i.valor) + '</h3>' + listaMovs(movs);
+      return false;
+    },
+    icono: function (id) { S.hoja = { tipo: 'icono', id: id }; },
+    'poner-icono': function (id) {
+      var v = CH.limpiarIcono(id || $('#otro-icono').value);
+      if (!v) return;
+      if (ICONOS.concat(S.estado.iconos).indexOf(v) < 0) S.estado.iconos.push(v);
+      categoria(S.hoja.id).icono = v; S.hoja = null; guardar();
+    },
     cat: function (id) { S.hoja = { tipo: 'cat', id: id }; },
     mov: function (id) { S.hoja = { tipo: 'mov', id: id }; },
     cerrar: function () { S.hoja = null; },
@@ -473,6 +518,17 @@
         S.estado.reglas[regla] = cat;
       }
       m.cat = cat; S.hoja = null; guardar();
+    },
+    devolver: function () { S.hoja = { tipo: 'devolver', id: S.hoja.id }; },
+    // Solo cambia este ingreso: no se aprende como regla para otros Bizum.
+    'es-de': function (id) {
+      var bz = movimiento(S.hoja.id), compra = movimiento(id);
+      bz.cat = compra.cat; bz.devuelve = compra.concepto; S.hoja = null; guardar();
+      S.aviso = 'Hecho. Esos ' + CH.euros(bz.importe) + ' restan de ' + categoria(compra.cat).nombre + '.';
+    },
+    'no-devuelve': function () {
+      var m = movimiento(S.hoja.id);
+      m.cat = 'ingreso'; delete m.devuelve; S.hoja = null; guardar();
     },
     'borrar-mov': function () {
       var id = S.hoja.id;
@@ -511,6 +567,7 @@
       var nueva = { id: 'c' + Date.now().toString(36), nombre: nombre, icono: '🏷️', color: colores[S.estado.categorias.length % colores.length] };
       var fin = S.estado.categorias.findIndex(function (c) { return c.id === 'otros'; });
       S.estado.categorias.splice(fin < 0 ? S.estado.categorias.length : fin, 0, nueva);
+      S.hoja = { tipo: 'icono', id: nueva.id };
       guardar();
     },
     'borrar-cat': function (id) {
@@ -546,6 +603,13 @@
     var accion = ACCIONES[b.dataset.accion];
     if (S.demo && !nube.conflicto && /^(copia|borrar-todo)$/.test(b.dataset.accion)) { S.aviso = 'Esto es un ejemplo. Salid del ejemplo primero.'; pintar(); return; }
     if (accion && accion(b.dataset.id) !== false) pintar();
+  });
+
+  // En el ordenador, pasar el ratón por la rueda grande hace lo mismo que pulsar.
+  document.addEventListener('pointerover', function (ev) {
+    if (ev.pointerType !== 'mouse') return;
+    var t = ev.target.closest('.rueda-grande [data-accion="trozo"]');
+    if (t && !t.classList.contains('on')) ACCIONES.trozo(t.dataset.id);
   });
 
   document.addEventListener('change', function (ev) {

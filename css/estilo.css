@@ -145,3 +145,16 @@ nav button.anadir { background: var(--verde); color: #fff; }
 
 .velo { position: fixed; inset: 0; background: rgba(25, 20, 10, .45); z-index: 10; }
 .hoja { position: fixed; z-index: 11; left: 0; right: 0; bottom: 0; max-width: 640px; max-height: 90vh; max-height: 90dvh; margin: 0 auto; overflow: auto; overscroll-behavior: contain; background: var(--tarjeta); border-radius: 24px 24px 0 0; padding: 1.3rem 1.2rem calc(1.2rem + env(safe-area-inset-bottom)); }
+
+.abrir-rueda { display: flex; flex-direction: column; align-items: center; width: 100%; background: none; border: 0; padding: 0; cursor: zoom-in; }
+.abrir-rueda span { font-size: .8rem; color: var(--suave); }
+.rueda-grande { display: flex; flex-direction: column; align-items: center; gap: .6rem; }
+.rueda-grande .quesito { width: min(100%, 22rem); overflow: visible; flex: none; }
+.rueda-grande .trozo { transition: stroke-width .15s, opacity .15s; }
+.rueda-grande .trozo.on { stroke-width: 64; }
+.rueda-grande .trozo.apagado { opacity: .4; }
+#detalle { width: 100%; }
+.elegir-icono { background: none; border: 1px solid var(--linea); border-radius: 10px; min-width: 2.6rem; min-height: 2.6rem; cursor: pointer; }
+.iconos { display: grid; grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr)); gap: .4rem; margin-bottom: .8rem; }
+.iconos button { font-size: 1.6rem; min-height: 3rem; background: none; border: 1px solid var(--linea); border-radius: 12px; cursor: pointer; }
+.iconos button.activo { border: 3px solid var(--texto); }

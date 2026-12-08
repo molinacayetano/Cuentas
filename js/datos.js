@@ -6,7 +6,7 @@
   CH.estadoVacio = function () {
     return {
       version: 1,
-      movimientos: [],
+      iconos: [], movimientos: [],
       categorias: JSON.parse(JSON.stringify(CH.CATEGORIAS_INICIALES)),
       reglas: {},
       cobros: [],
@@ -14,6 +14,9 @@
       ajustes: { letra: 'normal' }
     };
   };
+
+  // El icono se pinta tal cual en la página: se quita todo lo que pueda ser código.
+  CH.limpiarIcono = function (t) { return String(t || '').replace(/[<>&"'\s]/g, '').slice(0, 8); };
 
   CH.validarEstado = function (e) {
     if (!e || e.version !== 1 || !Array.isArray(e.movimientos) || !Array.isArray(e.categorias)) return null;
@@ -23,8 +26,10 @@
       return c && /^[a-z0-9_-]+$/i.test(c.id) && typeof c.nombre === 'string' && /^#[0-9a-f]{6}$/i.test(c.color);
     });
     if (!bien) return null;
+    e.categorias.forEach(function (c) { c.icono = CH.limpiarIcono(c.icono) || '🏷️'; });
     var base = CH.estadoVacio();
     Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
+    e.iconos = (Array.isArray(e.iconos) ? e.iconos : []).map(CH.limpiarIcono).filter(Boolean);
     return e;
   };
 
