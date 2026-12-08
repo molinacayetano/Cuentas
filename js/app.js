@@ -386,7 +386,7 @@
     if (h.tipo === 'rueda') {
       var cr = contexto();
       dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(enRueda(cr.items), cr.total || 1).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
-        leyenda(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="trozo"') + '<div id="detalle"><p class="pista">Tocad un trozo de la rueda o una categoría.</p></div></div>';
+        leyenda(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="de-rueda"') + '<p class="pista">Tocad una categoría de la lista para ver sus gastos.</p></div>';
     } else if (h.tipo === 'icono') {
       var ci = categoria(h.id);
       dentro = '<h2>Icono de ' + esc(ci.nombre) + '</h2><div class="iconos">' + ICONOS.concat(S.estado.iconos).map(function (i) {
@@ -434,6 +434,7 @@
     } else if (h.tipo === 'confirmar') {
       dentro = '<h2>' + esc(h.titulo) + '</h2><p>' + esc(h.texto) + '</p><button class="boton ancho peligro" data-accion="confirmar">' + esc(h.boton) + '</button>';
     }
+    if (h.deRueda) dentro = '<button class="boton ancho" data-accion="rueda">‹ Volver a la rueda</button>' + dentro;
     return '<div class="velo" data-accion="cerrar"></div><div class="hoja" role="dialog" aria-modal="true">' + dentro + '<button class="boton ancho" data-accion="cerrar">Cerrar</button></div>';
   }
 
@@ -491,7 +492,6 @@
     trozo: function (id) {
       var c = contexto(), i = c.items.filter(function (x) { return x.id === id; })[0];
       if (!i) return false;
-      var movs = c.movs.filter(function (m) { return CH.categoriaReal(m, S.estado.movimientos) === id; });
       var lineas = [''];
       (i.icono + ' ' + i.nombre).split(' ').forEach(function (p) {
         var n = lineas.length - 1;
@@ -506,9 +506,9 @@
       pie.textContent = i.fuera ? 'fuera del %' : Math.round(i.valor * 100 / c.total) + ' %';
       $('.rueda-grande .q-total').textContent = CH.euros(i.valor, true);
       document.querySelectorAll('.rueda-grande .trozo').forEach(function (t) { t.classList.toggle('on', t.dataset.id === id); t.classList.toggle('apagado', t.dataset.id !== id); });
-      $('#detalle').innerHTML = '<h3>' + i.icono + ' ' + esc(i.nombre) + ': ' + CH.euros(i.valor) + '</h3>' + listaMovs(movs);
       return false;
     },
+    'de-rueda': function (id) { S.hoja = { tipo: 'cat', id: id, deRueda: true }; },
     icono: function (id) { S.hoja = { tipo: 'icono', id: id }; },
     'poner-icono': function (id) {
       var v = CH.limpiarIcono(id || $('#otro-icono').value);
@@ -629,7 +629,7 @@
   // En el ordenador, pasar el ratón por la rueda grande hace lo mismo que pulsar.
   document.addEventListener('pointerover', function (ev) {
     if (ev.pointerType !== 'mouse') return;
-    var t = ev.target.closest('.rueda-grande [data-accion="trozo"]');
+    var t = ev.target.closest('.rueda-grande [data-accion="trozo"], .rueda-grande [data-accion="de-rueda"]');
     if (t && !t.classList.contains('on')) ACCIONES.trozo(t.dataset.id);
   });
 
