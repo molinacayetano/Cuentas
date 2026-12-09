@@ -473,11 +473,7 @@
     if (!l.length) return '';
     return '<section class="tarjeta"><h2>↩️ Han entrado Bizums</h2>' + l.map(function (x, n) {
       return '<div class="sugerencia"><p>Bizum de <b>' + CH.euros(x.bizum.importe) + '</b> (' + CH.fechaCorta(x.bizum.fecha) + '). ¿Os devuelven algún gasto?</p>' +
-        x.opciones.map(function (o, k) {
-          return '<button class="boton opcion" data-accion="sug-si" data-id="' + n + ':' + k + '">' + o.gastos.map(function (g) { return esc(g.concepto) + ' ' + CH.euros(-g.importe); }).join(' + ') +
-            (o.gastos.length > 1 ? ' = ' + CH.euros(o.suma) : '') + '</button>';
-        }).join('') +
-        '<div class="mandos-sug"><button class="boton" data-accion="sug-elegir" data-id="' + n + '">Elegir yo los gastos</button><button class="boton" data-accion="sug-no" data-id="' + n + '">No es de gastos</button></div></div>';
+        '<div class="mandos-sug"><button class="boton principal" data-accion="sug-elegir" data-id="' + n + '">Elegir gastos</button><button class="boton" data-accion="sug-no" data-id="' + n + '">No es de gastos</button></div></div>';
     }).join('') + '<p class="pista">Los gastos y el Bizum que enlacéis dejan de contar: suman cero.</p></section>';
   }
 
