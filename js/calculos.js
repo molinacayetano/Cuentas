@@ -38,7 +38,18 @@
   };
 
   CH.esCobro = function (m, cobros) {
-    return m.importe > 0 && m.cat === 'ingreso' && cobros.indexOf(CH.claveComercio(m.concepto)) >= 0;
+    if (CH.esNomina(m)) return true;
+    return m.importe > 0 && m.cat === 'ingreso' && CH.puedeSerCobro(m) && cobros.indexOf(CH.claveComercio(m.concepto)) >= 0;
+  };
+
+  // Una nómina clara: dinero que entra con la palabra nómina o salario. Un Bizum nunca es cobro.
+  CH.esNomina = function (m) {
+    return m.importe > 0 && m.cat === 'ingreso' && /\b(NOMINA|SALARIO)\b/.test(CH.normalizar(m.concepto));
+  };
+  // Dinero que no puede ser el cobro del mes: Bizum, devoluciones y cantidades pequeñas.
+  CH.puedeSerCobro = function (m) {
+    var t = CH.normalizar(m.concepto);
+    return m.importe >= 20000 && !/BIZUM|DEVOLUC|REEMBOLSO|ANULAC/.test(t);
   };
 
   // Un mes empieza con un cobro. Dos cobros cercanos (menos de 20 días) son el mismo mes.
@@ -158,6 +169,8 @@
     { nombre: 'cada tres meses', meses: 3, min: 82, max: 100 },
     { nombre: 'cada año', meses: 12, min: 350, max: 380 }
   ];
+  // Recibos que cambian cada vez (luz, agua, gas, teléfono): se estiman con los últimos tres.
+  var VARIABLES = ['suministros', 'telefono'];
   var NO_AUTOMATICO = ['super', 'restaurantes', 'coche', 'efectivo', 'transporte', 'salud', 'compras', 'ocio', 'traspaso', 'ingreso'];
 
   // Pagos que se repiten. "marcas" guarda lo que la persona ha marcado o quitado a mano.
@@ -186,13 +199,17 @@
       if (marcas[k] !== true) {
         if (!ritmo || NO_AUTOMATICO.indexOf(ultimo.cat) >= 0) return;
         var tipico = mediana(g.map(function (m) { return -m.importe; }));
-        if (g.some(function (m) { return Math.abs(-m.importe - tipico) > tipico * 0.35; })) return;
+        if (VARIABLES.indexOf(ultimo.cat) < 0 && g.some(function (m) { return Math.abs(-m.importe - tipico) > tipico * 0.35; })) return;
       }
       ritmo = ritmo || RITMOS[0];
       var proximo = sumarMeses(ultimo.fecha, ritmo.meses);
       // Si lleva dos turnos sin aparecer, se deja de anunciar.
       if (marcas[k] !== true && aDias(hoy) > aDias(sumarMeses(ultimo.fecha, ritmo.meses * 2))) return;
-      salida.push({ clave: k, concepto: ultimo.concepto, importe: -ultimo.importe, cat: ultimo.cat, ritmo: ritmo.nombre, proximo: proximo, aMano: marcas[k] === true });
+      var recientes = g.slice(-3).map(function (m) { return -m.importe; });
+      var variable = VARIABLES.indexOf(ultimo.cat) >= 0 && recientes.length > 1 && Math.max.apply(null, recientes) - Math.min.apply(null, recientes) > 0.1 * Math.max.apply(null, recientes);
+      var importe = variable ? Math.round(recientes.reduce(function (s, x) { return s + x; }, 0) / recientes.length) : -ultimo.importe;
+      salida.push({ clave: k, concepto: ultimo.concepto, importe: importe, cat: ultimo.cat, ritmo: ritmo.nombre, proximo: proximo, aMano: marcas[k] === true,
+        variable: variable, min: Math.min.apply(null, recientes), max: Math.max.apply(null, recientes), mensual: Math.round(importe / ritmo.meses) });
     });
     return salida.sort(function (a, b) { return a.proximo < b.proximo ? -1 : 1; });
   };

@@ -6,7 +6,7 @@
   var carga = CH.cargar();
   var S = {
     estado: carga.estado, real: null, demo: false,
-    vista: 'repaso', paso: 0, mes: null, idea: 0,
+    vista: 'repaso', paso: 0, mes: null, idea: 0, cmpA: null, cmpB: null, graf: { modo: 'mes', n: 12, sel: ['total'], punto: null },
     hoja: null, subida: null, buscar: '', grupo: 'mes',
     aviso: carga.error ? 'No he podido leer lo guardado. Lo he apartado sin borrarlo. Si tenéis una copia, recuperadla en Ajustes.' : ''
   };
@@ -65,6 +65,164 @@
     return 'Del ' + CH.fechaLarga(c.p.desde) + ' al ' + CH.fechaLarga(c.p.hasta);
   }
 
+  function etiquetaPeriodo(p) {
+    return CH.fechaCorta(p.desde) + ' → ' + (p.hasta ? CH.fechaCorta(p.hasta) : 'ahora');
+  }
+  function opcionesPeriodos(periodos, sel) {
+    var anios = {}, orden = [];
+    periodos.forEach(function (p, i) {
+      var a = p.desde.slice(0, 4);
+      if (!anios[a]) { anios[a] = []; orden.push(a); }
+      anios[a].push('<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + etiquetaPeriodo(p) + '</option>');
+    });
+    return orden.reverse().map(function (a) { return '<optgroup label="' + a + '">' + anios[a].reverse().join('') + '</optgroup>'; }).join('');
+  }
+
+  function datosPeriodo(p) {
+    var r = CH.resumen(CH.enPeriodo(S.estado.movimientos, p), S.estado.movimientos);
+    var cats = {};
+    Object.keys(r.porCat).forEach(function (id) {
+      if (r.porCat[id] > 0 && !CH.sinPorcentaje(categoria(id))) cats[id] = r.porCat[id];
+    });
+    return { r: r, cats: cats };
+  }
+
+  function difer(a, b, bueno) {
+    var d = a - b;
+    if (Math.abs(d) < 100) return '<span class="igual">igual</span>';
+    var sube = d > 0;
+    return '<span class="' + ((sube === bueno) ? 'mejor' : 'peor') + '">' + (sube ? '▲ ' : '▼ ') + CH.euros(Math.abs(d)) + '</span>';
+  }
+
+  function comparativa(c) {
+    var ps = c.periodos;
+    if (ps.length < 2) {
+      return '<section class="tarjeta"><h2>Comparar meses</h2><p class="vacio">Cuando haya dos meses de cobro a cobro, podréis compararlos aquí.</p></section>';
+    }
+    var ia = S.cmpA !== null && S.cmpA < ps.length ? S.cmpA : c.indice;
+    var ib = S.cmpB !== null && S.cmpB < ps.length ? S.cmpB : (ia > 0 ? ia - 1 : 1);
+    var A = datosPeriodo(ps[ia]), B = datosPeriodo(ps[ib]);
+    var ids = Object.keys(Object.assign({}, A.cats, B.cats)).sort(function (x, y) {
+      return Math.max(B.cats[y] || 0, A.cats[y] || 0) - Math.max(B.cats[x] || 0, A.cats[x] || 0);
+    }).slice(0, 8);
+    var tope = ids.reduce(function (m, id) { return Math.max(m, A.cats[id] || 0, B.cats[id] || 0); }, 1);
+    var filas = ids.map(function (id) {
+      var k = categoria(id), a = A.cats[id] || 0, b = B.cats[id] || 0;
+      return '<li class="comp"><div class="comp-cab"><span>' + k.icono + ' ' + esc(k.nombre) + '</span>' + difer(a, b, false) + '</div>' +
+        '<div class="comp-barra"><i style="width:' + Math.max(2, Math.round(a * 100 / tope)) + '%;background:' + k.color + '"></i><em>' + CH.euros(a) + '</em></div>' +
+        '<div class="comp-barra otra"><i style="width:' + Math.max(2, Math.round(b * 100 / tope)) + '%;background:' + k.color + '"></i><em>' + CH.euros(b) + '</em></div></li>';
+    }).join('');
+    var sel = function (nombre, i) {
+      return '<select data-cambio="' + nombre + '" aria-label="Mes ' + (nombre === 'cmp-a' ? 'de arriba' : 'de abajo') + '">' + opcionesPeriodos(ps, i) + '</select>';
+    };
+    return '<section class="tarjeta ancha"><h2>Comparar meses</h2><div class="comparar">' + sel('cmp-a', ia) + '<span class="contra">frente a</span>' + sel('cmp-b', ib) + '</div>' +
+      '<div class="tres comp-total"><div><small>Entró</small><b>' + CH.euros(A.r.entra) + '</b>' + difer(A.r.entra, B.r.entra, true) + '</div><div><small>Salió</small><b>' + CH.euros(A.r.sale) + '</b>' + difer(A.r.sale, B.r.sale, false) + '</div><div><small>Queda</small><b>' + CH.euros(A.r.queda) + '</b>' + difer(A.r.queda, B.r.queda, true) + '</div></div>' +
+      '<p class="pista">Barra de arriba: ' + etiquetaPeriodo(ps[ia]) + '. Barra de abajo, más clara: ' + etiquetaPeriodo(ps[ib]) + '.' + (ps[ia].hasta && ps[ib].hasta ? '' : ' Un mes sin acabar sale más bajo.') + '</p>' +
+      '<ul class="lista">' + filas + '</ul></section>';
+  }
+
+  // ---- Gráficos: varias líneas a la vez, por meses (cobro a cobro) o por años ----
+  var PALETA = ['#2EE6C5', '#FFB547', '#FF7A7A', '#7FB2FF', '#C79BFF', '#9BE564', '#FF8FCB', '#F2E36B', '#6FD6E8', '#E89B6F'];
+
+  function unidadesGrafico() {
+    var ps = CH.periodos(S.estado.movimientos, S.estado.cobros), hoyAnio = CH.hoy().slice(0, 4);
+    if (S.graf.modo === 'mes') return (S.graf.n ? ps.slice(-S.graf.n) : ps).map(function (p) { return { etiqueta: CH.fechaCorta(p.desde).replace(/ \d{4}$/, ''), largo: etiquetaPeriodo(p), ps: [p], cerrado: !!p.hasta }; });
+    var por = {}, orden = [];
+    ps.forEach(function (p) { var a = p.desde.slice(0, 4); if (!por[a]) { por[a] = []; orden.push(a); } por[a].push(p); });
+    return orden.map(function (a) { return { etiqueta: a, largo: 'Año ' + a + ' (' + por[a].length + (por[a].length === 1 ? ' mes' : ' meses') + ')', ps: por[a], cerrado: a < hoyAnio }; });
+  }
+
+  function valorUnidad(u, id) {
+    return u.ps.reduce(function (t, p) {
+      var r = CH.resumen(CH.enPeriodo(S.estado.movimientos, p), S.estado.movimientos);
+      return t + (id === 'total' ? r.sale : (r.porCat[id] || 0));
+    }, 0);
+  }
+
+  function vistaGraficos() {
+    if (!S.estado.movimientos.length) return vistaVacia();
+    var c = contexto(), us = unidadesGrafico();
+    var g = S.graf;
+    var modos = '<div class="grupos">' + [['mes', 'Por meses'], ['anio', 'Por años']].map(function (m) {
+      return '<button class="mini' + (g.modo === m[0] ? ' activo' : '') + '" data-accion="graf-modo" data-id="' + m[0] + '">' + m[1] + '</button>';
+    }).join('') + '</div>' + (g.modo === 'mes' ? '<div class="grupos">' + [[6, 'Últimos 6 meses'], [12, 'Últimos 12 meses'], [0, 'Todo']].map(function (r) {
+      return '<button class="mini' + (g.n === r[0] ? ' activo' : '') + '" data-accion="graf-rango" data-id="' + r[0] + '">' + r[1] + '</button>';
+    }).join('') + '</div>' : '');
+    if (us.length < 2) {
+      return '<h1>Gráficos</h1>' + modos + '<section class="tarjeta"><p class="vacio">Con dos ' + (g.modo === 'mes' ? 'meses' : 'años') + ' ya se verá el gráfico. Subid más extractos.</p></section>' + (g.modo === 'mes' ? comparativa(c) : '');
+    }
+    // Todas las categorías con gasto, de más a menos.
+    var totales = {};
+    us.forEach(function (u) { u.ps.forEach(function (p) {
+      var r = CH.resumen(CH.enPeriodo(S.estado.movimientos, p), S.estado.movimientos);
+      Object.keys(r.porCat).forEach(function (id) { if (r.porCat[id] > 0) totales[id] = (totales[id] || 0) + r.porCat[id]; });
+    }); });
+    var ids = Object.keys(totales).sort(function (a, b) { return totales[b] - totales[a]; });
+    var disponibles = ['total'].concat(ids);
+    var sel = g.sel.filter(function (id) { return disponibles.indexOf(id) >= 0; });
+    if (!sel.length) sel = ['total'];
+    var nombreDe = function (id) { return id === 'total' ? 'Todo el gasto' : categoria(id).nombre; };
+    var iconoDe = function (id) { return id === 'total' ? '🧾' : categoria(id).icono; };
+    var colorDe = function (id) {
+      if (sel.length === 1) return id === 'total' ? PALETA[0] : categoria(id).color;
+      return PALETA[sel.indexOf(id) % PALETA.length];
+    };
+    var series = sel.map(function (id) { return { id: id, valores: us.map(function (u) { return valorUnidad(u, id); }) }; });
+    var cerrados = us.map(function (u, i) { return u.cerrado ? i : -1; }).filter(function (i) { return i >= 0; });
+    var W = 600, H = 250, X0 = 70, X1 = 580, Y0 = 20, Y1 = 205;
+    var tope = Math.max.apply(null, [1].concat(series.map(function (s) { return Math.max.apply(null, s.valores); }))) * 1.12;
+    var x = function (i) { return X0 + (X1 - X0) * i / (us.length - 1); };
+    var y = function (v) { return Y1 - (Y1 - Y0) * v / tope; };
+    var punto = g.punto !== null && g.punto < us.length ? g.punto : us.length - 1;
+    var rejilla = [0, 0.5, 1].map(function (f) {
+      var v = tope / 1.12 * f;
+      return '<line class="g-linea" x1="' + X0 + '" x2="' + X1 + '" y1="' + y(v) + '" y2="' + y(v) + '"/><text class="g-eje" x="' + (X0 - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + CH.euros(v, true) + '</text>';
+    }).join('');
+    var ultCerr = cerrados.length ? cerrados[cerrados.length - 1] : -1;
+    var lineas = series.map(function (s) {
+      var col = colorDe(s.id), cerr = '', abi = '';
+      s.valores.forEach(function (v, i) { if (i <= ultCerr) cerr += (cerr ? ' ' : '') + x(i) + ',' + y(v); });
+      if (ultCerr >= 0 && ultCerr < us.length - 1) abi = x(ultCerr) + ',' + y(s.valores[ultCerr]) + ' ' + x(us.length - 1) + ',' + y(s.valores[us.length - 1]);
+      var pts = s.valores.map(function (v, i) {
+        return '<circle class="g-punto' + (us[i].cerrado ? '' : ' abierto') + '" style="' + (us[i].cerrado ? 'fill:' + col : 'stroke:' + col) + '" cx="' + x(i) + '" cy="' + y(v) + '" r="' + (i === punto ? 8 : 5) + '"/>';
+      }).join('');
+      return (abi ? '<polyline class="g-abierta" style="stroke:' + col + '" points="' + abi + '"/>' : '') + (cerr ? '<polyline class="g-trazo" style="stroke:' + col + '" points="' + cerr + '"/>' : '') + pts;
+    }).join('');
+    var columnas = us.map(function (u, i) {
+      var ancho = (X1 - X0) / (us.length - 1);
+      return '<rect class="tocable" data-accion="punto" data-id="' + i + '" x="' + (x(i) - ancho / 2) + '" y="0" width="' + ancho + '" height="' + H + '" fill="transparent"/>' +
+        '<text class="g-eje' + (i === punto ? ' g-sel' : '') + '" x="' + x(i) + '" y="232" text-anchor="middle">' + u.etiqueta + '</text>';
+    }).join('');
+    var guia = '<line class="g-guia" x1="' + x(punto) + '" x2="' + x(punto) + '" y1="' + Y0 + '" y2="' + Y1 + '"/>';
+    var chips = '<div class="chips">' + disponibles.map(function (id) {
+      var on = sel.indexOf(id) >= 0;
+      return '<button class="chip' + (on ? ' on' : '') + '" data-accion="graf-chip" data-id="' + esc(id) + '"' + (on ? ' style="border-color:' + colorDe(id) + ';color:' + colorDe(id) + '"' : '') + '>' + iconoDe(id) + ' ' + esc(nombreDe(id)) + '</button>';
+    }).join('') + '</div>';
+    var detalle = series.map(function (s) {
+      var v = s.valores[punto], txt = '<li class="serie"><span class="punto" style="background:' + colorDe(s.id) + '"></span><span class="texto"><b>' + iconoDe(s.id) + ' ' + esc(nombreDe(s.id)) + '</b>';
+      if (punto > 0) {
+        var d = v - s.valores[punto - 1];
+        txt += '<small>' + (Math.abs(d) < 100 ? 'igual que antes' : (d > 0 ? '▲ ' : '▼ ') + CH.euros(Math.abs(d)) + (d > 0 ? ' más' : ' menos') + ' que antes') + '</small>';
+      }
+      return txt + '</span><span class="cifra">' + CH.euros(v) + '</span></li>';
+    }).join('');
+    // Tendencia de cada línea: último periodo cerrado frente a la media de los tres anteriores.
+    var tend = cerrados.length < 3 ? '<p class="pista">Todavía hay pocos periodos cerrados para hablar de tendencia.</p>' : '<ul class="lista">' + series.map(function (s) {
+      var u = cerrados[cerrados.length - 1], ant = cerrados.slice(-4, -1).map(function (i) { return s.valores[i]; });
+      var media = ant.reduce(function (t, q) { return t + q; }, 0) / ant.length;
+      var dif = media ? (s.valores[u] - media) / media : 0, pct = Math.round(Math.abs(dif) * 100);
+      var txt = Math.abs(dif) < 0.1 ? '➡️ estable' : dif > 0 ? '📈 sube un ' + pct + ' %' : '📉 baja un ' + pct + ' %';
+      return '<li class="serie"><span class="punto" style="background:' + colorDe(s.id) + '"></span><span class="texto"><b>' + iconoDe(s.id) + ' ' + esc(nombreDe(s.id)) + '</b><small>frente a la media anterior</small></span><span class="cifra">' + txt + '</span></li>';
+    }).join('') + '</ul>';
+    return '<h1>Gráficos</h1>' + modos +
+      '<section class="tarjeta"><h2>Cómo van los gastos</h2><p class="pista">Tocad los botones para ver una o varias líneas a la vez.</p>' + chips +
+      '<svg class="tendencia" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Gasto en el tiempo">' + rejilla + guia + lineas + columnas + '</svg>' +
+      '<h3>' + us[punto].largo + (us[punto].cerrado ? '' : ' · sin acabar') + '</h3><ul class="lista">' + detalle + '</ul>' +
+      '<p class="pista">Tocad el gráfico para cambiar de ' + (g.modo === 'mes' ? 'mes' : 'año') + '. El punto hueco es lo que aún no ha acabado.</p></section>' +
+      '<section class="tarjeta"><h2>Tendencia</h2>' + tend + '</section>' +
+      (g.modo === 'mes' ? comparativa(c) : '');
+  }
+
   function enRueda(items) { return items.filter(function (i) { return !i.fuera; }); }
 
   function itemsCortos(items) {
@@ -97,12 +255,15 @@
     var lista = CH.pagosFijos(S.estado.movimientos, S.estado.fijos, hoy);
     if (!lista.length) return '<p class="vacio">Todavía no veo pagos que se repitan. Podéis marcar uno a mano: tocad un gasto y pulsad «Es un pago fijo».</p>';
     var resto = limite && lista.length > limite ? lista.length - limite : 0;
-    return '<ul class="lista">' + lista.slice(0, limite || lista.length).map(function (f) {
+    var mensual = lista.reduce(function (t, f) { return t + f.mensual; }, 0);
+    var resumen = '<p class="frase">Unos <b>' + CH.euros(mensual) + '</b> al mes en pagos fijos.</p>';
+    return resumen + '<ul class="lista">' + lista.slice(0, limite || lista.length).map(function (f) {
       var k = categoria(f.cat);
+      var rango = f.variable ? ' · cambia cada vez: entre ' + CH.euros(f.min) + ' y ' + CH.euros(f.max) : '';
       return '<li class="fila"><span class="icono">' + k.icono + '</span><span class="texto"><b>' + esc(f.concepto) + '</b><small>' +
-        (f.proximo < hoy ? 'Se esperaba el ' : 'Hacia el ') + CH.fechaLarga(f.proximo) + ' · ' + f.ritmo + '</small></span><span class="cifra">' + CH.euros(f.importe) +
+        (f.proximo < hoy ? 'Se esperaba el ' : 'Hacia el ') + CH.fechaLarga(f.proximo) + ' · ' + f.ritmo + rango + '</small></span><span class="cifra">' + (f.variable ? 'unos ' : '') + CH.euros(f.importe) +
         (limite ? '' : '<button class="mini" data-accion="no-fijo" data-id="' + esc(f.clave) + '">Quitar</button>') + '</span></li>';
-    }).join('') + '</ul>' + (resto ? '<p class="pista">Y ' + resto + ' más en «Ver todo».</p>' : '');
+    }).join('') + '</ul>' + (resto ? '<p class="pista">Y ' + resto + ' más en «Resumen».</p>' : '');
   }
 
   function filaMov(m) {
@@ -120,7 +281,7 @@
   function ingresosDistintos() {
     var g = {};
     S.estado.movimientos.forEach(function (m) {
-      if (m.importe <= 0 || m.cat !== 'ingreso') return;
+      if (m.cat !== 'ingreso' || !CH.puedeSerCobro(m)) return;
       var k = CH.claveComercio(m.concepto);
       if (!g[k] || m.fecha > g[k].fecha) g[k] = m;
     });
@@ -179,7 +340,7 @@
     return '<p class="contador">Repaso · ' + (S.paso + 1) + ' de 4</p><section class="tarjeta centro" id="tarjeta"><h2>' + (banco ? 'En el banco' : TITULOS[S.paso]) + '</h2>' + cuerpo + '</section>' +
       '<div class="puntos">' + puntos + '</div><div class="mandos">' +
       '<button class="boton" data-accion="paso" data-id="' + (S.paso - 1) + '"' + (S.paso ? '' : ' disabled') + '>Atrás</button>' +
-      (S.paso < 3 ? '<button class="boton principal" data-accion="paso" data-id="' + (S.paso + 1) + '">Siguiente</button>' : '<button class="boton principal" data-accion="ir" data-id="todo">Ver todo</button>') +
+      (S.paso < 3 ? '<button class="boton principal" data-accion="paso" data-id="' + (S.paso + 1) + '">Siguiente</button>' : '<button class="boton principal" data-accion="ir" data-id="todo">Ver el resumen</button>') +
       '</div>';
   }
 
@@ -189,7 +350,8 @@
     var ideas = CH.ideas(S.estado, c.periodos, c.indice);
     var sin = c.movs.filter(function (m) { return m.cat === 'sin'; });
     var nav = c.periodos.length > 1 ?
-      '<div class="selector"><button class="boton" data-accion="mes" data-id="' + (c.indice - 1) + '"' + (c.indice > 0 ? '' : ' disabled') + ' aria-label="Mes anterior">‹</button><b>' + nombrePeriodo(c) + '</b>' +
+      '<div class="selector"><button class="boton" data-accion="mes" data-id="' + (c.indice - 1) + '"' + (c.indice > 0 ? '' : ' disabled') + ' aria-label="Mes anterior">‹</button>' +
+      '<select data-cambio="mes-sel" aria-label="Elegir mes">' + opcionesPeriodos(c.periodos, c.indice) + '</select>' +
       '<button class="boton" data-accion="mes" data-id="' + (c.indice + 1) + '"' + (c.indice < c.periodos.length - 1 ? '' : ' disabled') + ' aria-label="Mes siguiente">›</button></div>' :
       '<p class="sub centrado">' + nombrePeriodo(c) + '</p>';
     return nav +
@@ -198,7 +360,7 @@
       (c.p ? '' : '<section class="tarjeta"><h2>¿Cuál es vuestro cobro?</h2>' + elegirCobro() + '</section>') +
       '<div class="rejilla">' +
       (sin.length ? '<section class="tarjeta aviso-sin ancha"><h2>❓ ' + sin.length + ' sin organizar</h2><p>Tocad cada uno y elegid su categoría. La recordaré.</p>' + listaMovs(sin) + '</section>' : '') +
-      '<section class="tarjeta"><h2>En qué se ha ido</h2>' + bloqueQuesito(c, false) + '</section>' +
+      '<section class="tarjeta ancha"><h2>En qué se ha ido</h2>' + (c.periodos.length > 1 ? '<select class="sel-reparto" data-cambio="mes-sel" aria-label="Mes del reparto">' + opcionesPeriodos(c.periodos, c.indice) + '</select>' : '<p class="sub">' + nombrePeriodo(c) + '</p>') + bloqueQuesito(c, false) + '</section>' +
       '<section class="tarjeta"><h2>El río del dinero</h2>' + (CH.rio(c.r.entra, itemsCortos(c.items), c.p ? c.r.queda : 0) && c.p ? CH.rio(c.r.entra, itemsCortos(c.items), c.r.queda) + '<p class="pista">Cuanto más ancha la banda, más dinero.</p>' : '<p class="vacio">Saldrá cuando elijáis vuestro cobro.</p>') + '</section>' +
       '<section class="tarjeta"><h2>Pagos fijos y suscripciones</h2>' + bloqueFijos(0) + '</section>' +
       '<section class="tarjeta"><h2>Ideas para ahorrar</h2>' + (ideas.length ? '<ul class="ideas">' + ideas.map(function (i) { return '<li><span>' + i.icono + '</span><p>' + esc(i.texto) + '</p></li>'; }).join('') + '</ul>' : '<p class="vacio">Cuando haya más datos, aquí saldrán ideas.</p>') + '</section>' +
@@ -352,6 +514,12 @@
     var antes = S.estado.movimientos;
     S.estado.movimientos = antes.concat(nuevos);
     Object.assign(S.estado.reglas, u.reglas);
+    var hallados = [];
+    nuevos.forEach(function (m) {
+      var k = CH.claveComercio(m.concepto);
+      if (CH.esNomina(m) && S.estado.cobros.indexOf(k) < 0) { S.estado.cobros.push(k); hallados.push(m); }
+    });
+    if (hallados.length) S.aviso = 'He encontrado vuestro cobro: ' + hallados[0].concepto + ' (' + CH.fechaLarga(hallados[0].fecha) + '). Cada mes empieza ese día.';
     S.subida = null; S.vista = 'repaso'; S.paso = 0; S.aviso = '';
     guardar();
     if (!S.aviso) S.aviso = 'Guardados ' + nuevos.length + ' movimientos.';
@@ -473,7 +641,7 @@
   function confirmar(titulo, texto, boton, si) { S.hoja = { tipo: 'confirmar', titulo: titulo, texto: texto, boton: boton, si: si }; }
 
   function pintar() {
-    var vistas = { repaso: vistaRepaso, todo: vistaTodo, extracto: vistaExtracto, ajustes: vistaAjustes };
+    var vistas = { repaso: vistaRepaso, todo: vistaTodo, graficos: vistaGraficos, extracto: vistaExtracto, ajustes: vistaAjustes };
     document.documentElement.classList.toggle('letra-grande', S.estado.ajustes.letra === 'grande');
     $('#demo').hidden = !S.demo;
     $('#aviso').hidden = !S.aviso;
@@ -519,6 +687,13 @@
     paso: function (id) { S.paso = Math.max(0, Math.min(3, +id)); },
     'otra-idea': function () { S.idea++; },
     mes: function (id) { S.mes = +id; },
+    punto: function (id) { S.graf.punto = +id; },
+    'graf-rango': function (id) { S.graf.n = +id; S.graf.punto = null; },
+    'graf-modo': function (id) { S.graf.modo = id; S.graf.punto = null; },
+    'graf-chip': function (id) {
+      var i = S.graf.sel.indexOf(id);
+      if (i >= 0) { if (S.graf.sel.length > 1) S.graf.sel.splice(i, 1); } else S.graf.sel.push(id);
+    },
     grupo: function (id) { S.grupo = id; },
     rueda: function () { S.hoja = { tipo: 'rueda' }; },
     // Se cambia solo lo necesario para que la hoja no salte arriba.
@@ -694,7 +869,10 @@
         pintar();
       });
     }
-    if (t.dataset.cambio === 'incluir') S.subida.filas[+id].incluir = t.checked;
+    if (t.dataset.cambio === 'mes-sel') S.mes = +t.value;
+    else if (t.dataset.cambio === 'cmp-a') S.cmpA = +t.value;
+    else if (t.dataset.cambio === 'cmp-b') S.cmpB = +t.value;
+    else if (t.dataset.cambio === 'incluir') S.subida.filas[+id].incluir = t.checked;
     else if (t.dataset.cambio === 'cat-nueva') {
       var m = S.subida.filas[+id].m, regla = claveRegla(m);
       S.subida.reglas[regla] = t.value;
