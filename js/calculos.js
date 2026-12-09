@@ -79,6 +79,19 @@
     return typeof c.sinPct === 'boolean' ? c.sinPct : /cotizaci/i.test(c.nombre);
   };
 
+  // Saldo de la cuenta principal según el último extracto. Null si el banco no lo trae.
+  CH.saldoBanco = function (movs) {
+    var con = movs.filter(function (m) { return m.cuenta === 'principal' && Number.isInteger(m.saldo); });
+    if (!con.length) return null;
+    var fecha = con.reduce(function (u, m) { return m.fecha > u ? m.fecha : u; }, '');
+    var dia = con.filter(function (m) { return m.fecha === fecha; });
+    // El último del día es aquel cuyo saldo no es el punto de partida de otro.
+    var ultimo = dia.filter(function (m) {
+      return !dia.some(function (x) { return x !== m && x.saldo - x.importe === m.saldo; });
+    })[0] || dia[0];
+    return { saldo: ultimo.saldo, fecha: fecha };
+  };
+
   CH.resumen = function (movs, todos) {
     var entra = 0, sale = 0, porCat = {};
     movs.forEach(function (m) {

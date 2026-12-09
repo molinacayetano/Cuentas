@@ -150,13 +150,17 @@
     if (!S.estado.movimientos.length) return vistaVacia();
     S.mes = null;
     var c = contexto(), cuerpo = '';
-    if (S.paso === 0) {
+    var banco = S.paso === 0 ? CH.saldoBanco(S.estado.movimientos) : null;
+    if (banco) {
+      cuerpo = '<p class="numero' + (banco.saldo < 0 ? ' negativo' : '') + '">' + CH.euros(banco.saldo) + '</p><p class="sub">Saldo de la cuenta el ' + CH.fechaLarga(banco.fecha) + '</p>' +
+        (c.p ? '<p class="sub">' + nombrePeriodo(c) + ':</p><div class="dos"><div><small>Ha entrado</small><b class="entra">' + CH.euros(c.r.entra) + '</b></div><div><small>Ha salido</small><b>' + CH.euros(c.r.sale) + '</b></div></div>' : '');
+    } else if (S.paso === 0) {
       if (!c.p) {
         cuerpo = '<p class="numero pendiente">—— €</p><p><b>Para calcularlo, decidme cuál es vuestro cobro.</b><br>El mes empezará ese día.</p>' + elegirCobro();
       } else {
         cuerpo = '<p class="numero' + (c.r.queda < 0 ? ' negativo' : '') + '">' + CH.euros(c.r.queda) + '</p><p class="sub">' + nombrePeriodo(c) + '</p>' +
           '<div class="dos"><div><small>Ha entrado</small><b class="entra">' + CH.euros(c.r.entra) + '</b></div><div><small>Ha salido</small><b>' + CH.euros(c.r.sale) + '</b></div></div>' +
-          '<p class="frase">' + CH.frase(c.r) + '</p><p class="pista">Datos hasta el ' + CH.fechaLarga(c.ultima) + '.</p>';
+          '<p class="frase">' + CH.frase(c.r) + '</p><p class="pista">Datos hasta el ' + CH.fechaLarga(c.ultima) + '.</p><p class="pista">El extracto subido no trae el saldo del banco.</p>';
       }
     } else if (S.paso === 1) {
       cuerpo = '<p class="sub">' + nombrePeriodo(c) + '</p>' + bloqueQuesito(c, true);
@@ -172,7 +176,7 @@
       }
     }
     var puntos = TITULOS.map(function (t, n) { return '<button class="paso' + (n === S.paso ? ' activo' : '') + '" data-accion="paso" data-id="' + n + '" aria-label="' + t + '"></button>'; }).join('');
-    return '<p class="contador">Repaso · ' + (S.paso + 1) + ' de 4</p><section class="tarjeta centro" id="tarjeta"><h2>' + TITULOS[S.paso] + '</h2>' + cuerpo + '</section>' +
+    return '<p class="contador">Repaso · ' + (S.paso + 1) + ' de 4</p><section class="tarjeta centro" id="tarjeta"><h2>' + (banco ? 'En el banco' : TITULOS[S.paso]) + '</h2>' + cuerpo + '</section>' +
       '<div class="puntos">' + puntos + '</div><div class="mandos">' +
       '<button class="boton" data-accion="paso" data-id="' + (S.paso - 1) + '"' + (S.paso ? '' : ' disabled') + '>Atrás</button>' +
       (S.paso < 3 ? '<button class="boton principal" data-accion="paso" data-id="' + (S.paso + 1) + '">Siguiente</button>' : '<button class="boton principal" data-accion="ir" data-id="todo">Ver todo</button>') +
@@ -375,6 +379,7 @@
       bloqueNube() + '<button class="boton ancho" data-accion="copia">Guardar una copia</button>' +
       '<label class="boton ancho">Recuperar una copia<input type="file" id="recuperar" accept=".json" hidden></label></section>' +
       '<section class="tarjeta"><h2>Recordatorio semanal</h2><p class="vacio">Pendiente. Llegará cuando la app esté en internet.</p></section>' +
+      '<section class="tarjeta"><h2>Volver a subir los extractos</h2><p>Borra solo los movimientos. Se quedan las categorías, los iconos, lo que la app ha aprendido y vuestro cobro. Luego subís el extracto otra vez.</p><button class="boton ancho peligro" data-accion="borrar-movs">Borrar movimientos y empezar de nuevo</button></section>' +
       '<section class="tarjeta"><h2>Borrar lo antiguo</h2><p>Se borran los movimientos hasta el día que elijáis, ese incluido.</p><input type="date" id="hasta" aria-label="Borrar hasta este día"><button class="boton ancho peligro" data-accion="borrar-hasta">Borrar hasta ese día</button></section>' +
       '<section class="tarjeta"><h2>Empezar de cero</h2><button class="boton ancho peligro" data-accion="borrar-todo">Borrar todos los datos</button></section>';
   }
@@ -639,6 +644,13 @@
         S.estado.movimientos = S.estado.movimientos.filter(function (m) { return m.fecha > f; });
       });
     },
+    'borrar-movs': function () {
+      var n = S.estado.movimientos.length;
+      if (!n) { S.aviso = 'No hay movimientos que borrar.'; return; }
+      confirmar('¿Borrar los ' + n + ' movimientos?', 'Se quedan las categorías, los iconos, lo aprendido y vuestro cobro. Después subís el extracto otra vez. No se puede deshacer. Guardad antes una copia.', 'Sí, borrar movimientos', function () {
+        S.estado.movimientos = []; S.vista = 'repaso'; S.paso = 0;
+      });
+    },
     copia: function () { CH.descargarCopia(S.demo ? S.real : S.estado); },
     resolver: function (id) { salirDemo(); nube.resolver(id); },
     sincronizar: function () { nube.sincronizar(); },
@@ -658,7 +670,7 @@
     var b = ev.target.closest('[data-accion]');
     if (!b || b.disabled) return;
     var accion = ACCIONES[b.dataset.accion];
-    if (S.demo && !nube.conflicto && /^(copia|borrar-todo|borrar-hasta)$/.test(b.dataset.accion)) { S.aviso = 'Esto es un ejemplo. Salid del ejemplo primero.'; pintar(); return; }
+    if (S.demo && !nube.conflicto && /^(copia|borrar-todo|borrar-hasta|borrar-movs)$/.test(b.dataset.accion)) { S.aviso = 'Esto es un ejemplo. Salid del ejemplo primero.'; pintar(); return; }
     if (accion && accion(b.dataset.id) !== false) pintar();
   });
 
