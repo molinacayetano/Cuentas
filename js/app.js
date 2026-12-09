@@ -270,8 +270,37 @@
   function filaMov(m) {
     var real = CH.categoriaReal(m, S.estado.movimientos);
     var k = categoria(real);
+    var p = CH.neto(S.estado.movimientos).compras[m.id], cuenta = m.importe, nota = '';
+    if (p && p.neutro > 0 && p.neutro < -m.importe) { cuenta = m.importe + p.neutro; nota = ' · ' + CH.euros(-m.importe) + ' menos ' + CH.euros(p.neutro) + ' devueltos'; }
     return '<li><button class="fila" data-accion="mov" data-id="' + esc(m.id) + '"><span class="icono">' + k.icono + '</span><span class="texto"><b>' + esc(m.concepto) +
-      '</b><small>' + CH.fechaCorta(m.fecha) + ' · ' + esc(k.nombre) + '</small></span><span class="cifra' + (m.importe > 0 ? ' entra' : '') + '">' + CH.euros(m.importe) + '</span></button></li>';
+      '</b><small>' + CH.fechaCorta(m.fecha) + ' · ' + esc(k.nombre) + nota + '</small></span><span class="cifra' + (m.importe > 0 ? ' entra' : '') + '">' + CH.euros(cuenta) + '</span></button></li>';
+  }
+
+  // Gastos de una categoría en el periodo: los que cuentan en ella, con la parte que de verdad cuenta.
+  function movsDeCategoria(c, id) {
+    var nt = CH.neto(S.estado.movimientos);
+    return c.movs.filter(function (m) {
+      var p = nt.compras[m.id], real = CH.categoriaReal(m, S.estado.movimientos);
+      if (p && p.destino && p.neutro > 0 && p.neutro < -m.importe) return p.destino === id;
+      return real === id;
+    });
+  }
+
+  // Solo en «Otros»: cada Bizum enlazado, sus gastos y qué pasó con la diferencia.
+  function desplegableBizums(c) {
+    var nt = CH.neto(S.estado.movimientos), por = {};
+    S.estado.movimientos.forEach(function (m) { por[m.id] = m; });
+    var l = c.movs.filter(function (m) { return nt.bizums[m.id]; });
+    if (!l.length) return '';
+    return '<details class="desplegable"><summary>Bizums y diferencias (' + l.length + ')</summary>' + l.map(function (b) {
+      var gs = b.vinc.map(function (id) { return por[id]; }).filter(Boolean);
+      var suma = gs.reduce(function (t, x) { return t - x.importe; }, 0), d = b.importe - suma, fin;
+      if (d === 0) fin = 'Cuadra.';
+      else if (d < 0) fin = 'No devolvieron ' + CH.euros(-d) + (b.dif && b.dif !== 'orig' ? ' → ' + esc(categoria(b.dif).nombre) : ' → sigue en su categoría') + '.';
+      else fin = 'Sobraron ' + CH.euros(d) + (b.dif && b.dif !== 'ingreso' ? ' → resta de ' + esc(categoria(b.dif).nombre) : ' → dinero que entra') + '.';
+      return '<p class="sugerencia"><b>Bizum de ' + CH.euros(b.importe) + '</b> (' + CH.fechaCorta(b.fecha) + ') paga: ' +
+        gs.map(function (x) { return esc(x.concepto) + ' ' + CH.euros(-x.importe); }).join(', ') + '. ' + fin + '</p>';
+    }).join('') + '</details>';
   }
 
   function listaMovs(movs) {
@@ -644,9 +673,9 @@
         dentro = '<h2>➕ Resto</h2>' + leyenda(resto, c.total);
       } else {
         var k = categoria(h.id);
-        var movs = c.movs.filter(function (m) { return CH.categoriaReal(m, S.estado.movimientos) === h.id; });
+        var movs = movsDeCategoria(c, h.id);
         dentro = '<h2>' + k.icono + ' ' + esc(k.nombre) + '</h2><p class="numero medio">' + CH.euros(c.r.porCat[h.id] || 0) + '</p><p class="sub">' + nombrePeriodo(c) + '</p>' +
-          (S.estado.categorias.indexOf(k) >= 0 ? '<button class="boton ancho" data-accion="pct" data-id="' + esc(k.id) + '">' + (CH.sinPorcentaje(k) ? 'Contar en la rueda y el %' : 'Sacar de la rueda y el %') + '</button>' : '') + listaMovs(movs);
+          (S.estado.categorias.indexOf(k) >= 0 ? '<button class="boton ancho" data-accion="pct" data-id="' + esc(k.id) + '">' + (CH.sinPorcentaje(k) ? 'Contar en la rueda y el %' : 'Sacar de la rueda y el %') + '</button>' : '') + listaMovs(movs) + (h.id === 'otros' ? desplegableBizums(c) : '');
       }
     } else if (h.tipo === 'mov') {
       var m = movimiento(h.id);

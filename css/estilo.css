@@ -225,3 +225,5 @@ nav button { font-size: .8rem; }
 .lista.marcas { max-height: 38vh; overflow-y: auto; }
 .lista.marcas .casilla { display: block; padding: .5rem 0; }
 #dev-resumen select { width: 100%; margin: .4rem 0 .8rem; }
+.desplegable { margin-top: 1rem; border-top: 1px solid rgba(255,255,255,.12); padding-top: .6rem; }
+.desplegable summary { cursor: pointer; font-weight: 600; padding: .4rem 0; }
