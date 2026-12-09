@@ -32,6 +32,7 @@
   }
 
   function guardar() {
+    CH.netoInvalidar();
     if (S.demo) return;
     if (!CH.guardar(S.estado)) S.aviso = 'No he podido guardar. Puede que el aparato no tenga sitio o esté en modo privado.';
     nube.cambiado();
@@ -337,11 +338,55 @@
       }
     }
     var puntos = TITULOS.map(function (t, n) { return '<button class="paso' + (n === S.paso ? ' activo' : '') + '" data-accion="paso" data-id="' + n + '" aria-label="' + t + '"></button>'; }).join('');
-    return '<p class="contador">Repaso · ' + (S.paso + 1) + ' de 4</p><section class="tarjeta centro" id="tarjeta"><h2>' + (banco ? 'En el banco' : TITULOS[S.paso]) + '</h2>' + cuerpo + '</section>' +
+    return (S.paso === 0 ? bloqueDevoluciones() : '') + '<p class="contador">Repaso · ' + (S.paso + 1) + ' de 4</p><section class="tarjeta centro" id="tarjeta"><h2>' + (banco ? 'En el banco' : TITULOS[S.paso]) + '</h2>' + cuerpo + '</section>' +
       '<div class="puntos">' + puntos + '</div><div class="mandos">' +
       '<button class="boton" data-accion="paso" data-id="' + (S.paso - 1) + '"' + (S.paso ? '' : ' disabled') + '>Atrás</button>' +
       (S.paso < 3 ? '<button class="boton principal" data-accion="paso" data-id="' + (S.paso + 1) + '">Siguiente</button>' : '<button class="boton principal" data-accion="ir" data-id="todo">Ver el resumen</button>') +
       '</div>';
+  }
+
+  // Gastos que se pueden marcar: los de las últimas semanas que no pagan ya otro Bizum.
+  function candidatasDev(bz, sel) {
+    var usados = {};
+    S.estado.movimientos.forEach(function (m) { if (m !== bz) (m.vinc || []).forEach(function (id) { usados[id] = true; }); });
+    return S.estado.movimientos.filter(function (x) {
+      if (x.importe >= 0 || x.cat === 'traspaso' || x.cat === 'tarjeta') return false;
+      if (sel.indexOf(x.id) >= 0) return true;
+      var dias = CH.aDias(bz.fecha) - CH.aDias(x.fecha);
+      return !usados[x.id] && dias >= -7 && dias <= 60;
+    }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).slice(0, 40);
+  }
+
+  // Cuánto suman los gastos marcados y qué hacer con lo que no cuadra.
+  function resumenDev(h, bz) {
+    var suma = h.sel.reduce(function (t, id) { var x = movimiento(id); return t - (x ? x.importe : 0); }, 0);
+    if (!h.sel.length) return '<p class="pista">Marcad al menos un gasto.</p>';
+    var d = bz.importe - suma;
+    var cats = S.estado.categorias.map(function (c) { return c; });
+    var txt = '<p class="frase">Marcados: ' + CH.euros(suma) + '. Bizum: ' + CH.euros(bz.importe) + '.</p>';
+    if (d === 0) { txt += '<p class="pista">Cuadra.</p>'; }
+    else {
+      var falta = d < 0, n = CH.euros(Math.abs(d));
+      txt += '<p>' + (falta ? 'Os han devuelto ' + n + ' menos de lo gastado.' : 'Os han dado ' + n + ' más de lo gastado.') + ' Esa parte, ¿cómo la contamos?</p>' +
+        '<select id="dev-dif" data-cambio="dev-dif" aria-label="Qué hacer con la diferencia">' +
+        '<option value="' + (falta ? 'orig' : 'ingreso') + '"' + (!h.dif || h.dif === 'orig' || h.dif === 'ingreso' ? ' selected' : '') + '>' + (falta ? 'Sigue siendo gasto de su categoría' : 'Dinero que entra') + '</option>' +
+        cats.map(function (c) { return '<option value="' + esc(c.id) + '"' + (h.dif === c.id ? ' selected' : '') + '>' + (falta ? 'Pasarla a: ' : 'Restarla de: ') + c.icono + ' ' + esc(c.nombre) + '</option>'; }).join('') + '</select>';
+    }
+    return txt + '<button class="boton principal ancho" data-accion="guardar-dev">Guardar</button>';
+  }
+
+  // Bizums nuevos sin explicar: él los asocia a sus gastos. Nada se enlaza solo.
+  function bloqueDevoluciones() {
+    var l = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros).slice(0, 2);
+    if (!l.length) return '';
+    return '<section class="tarjeta"><h2>↩️ Han entrado Bizums</h2>' + l.map(function (x, n) {
+      return '<div class="sugerencia"><p>Bizum de <b>' + CH.euros(x.bizum.importe) + '</b> (' + CH.fechaCorta(x.bizum.fecha) + '). ¿Os devuelven algún gasto?</p>' +
+        x.opciones.map(function (o, k) {
+          return '<button class="boton opcion" data-accion="sug-si" data-id="' + n + ':' + k + '">' + o.gastos.map(function (g) { return esc(g.concepto) + ' ' + CH.euros(-g.importe); }).join(' + ') +
+            (o.gastos.length > 1 ? ' = ' + CH.euros(o.suma) : '') + '</button>';
+        }).join('') +
+        '<div class="mandos-sug"><button class="boton" data-accion="sug-elegir" data-id="' + n + '">Elegir yo los gastos</button><button class="boton" data-accion="sug-no" data-id="' + n + '">No es de gastos</button></div></div>';
+    }).join('') + '<p class="pista">Los gastos y el Bizum que enlacéis dejan de contar: suman cero.</p></section>';
   }
 
   function vistaTodo() {
@@ -354,7 +399,7 @@
       '<select data-cambio="mes-sel" aria-label="Elegir mes">' + opcionesPeriodos(c.periodos, c.indice) + '</select>' +
       '<button class="boton" data-accion="mes" data-id="' + (c.indice + 1) + '"' + (c.indice < c.periodos.length - 1 ? '' : ' disabled') + ' aria-label="Mes siguiente">›</button></div>' :
       '<p class="sub centrado">' + nombrePeriodo(c) + '</p>';
-    return nav +
+    return nav + bloqueDevoluciones() +
       '<section class="tarjeta tres"><div><small>Ha entrado</small><b class="entra">' + CH.euros(c.r.entra) + '</b></div><div><small>Ha salido</small><b>' + CH.euros(c.r.sale) + '</b></div><div><small>' +
       (c.p && c.p.hasta ? 'Quedó' : 'Queda') + '</small><b' + (c.r.queda < 0 ? ' class="negativo"' : '') + '>' + (c.p ? CH.euros(c.r.queda) : 'pendiente') + '</b></div></section>' +
       (c.p ? '' : '<section class="tarjeta"><h2>¿Cuál es vuestro cobro?</h2>' + elegirCobro() + '</section>') +
@@ -616,21 +661,17 @@
         '<button class="boton principal ancho" data-accion="guardar-mov">Guardar categoría</button>' +
         (m.importe < 0 ? '<button class="boton ancho" data-accion="fijo" data-id="' + (esFijo ? 'no' : 'si') + '">' + (esFijo ? 'Quitar de pagos fijos' : 'Es un pago fijo') + '</button>' : '') +
         (m.importe > 0 && m.cat === 'ingreso' ? '<button class="boton ancho" data-accion="mov-cobro">' + (esCobro ? 'Ya no es nuestro cobro' : 'Es nuestro cobro') + '</button>' : '') +
-        (m.devuelve ? '<p class="frase">↩️ Devolución de «' + esc(m.devuelve) + '».</p><button class="boton ancho" data-accion="no-devuelve">No es una devolución</button>' : '') +
-        (m.importe > 0 && !m.devuelve && !esCobro ? '<button class="boton ancho" data-accion="devolver">↩️ Me lo están devolviendo</button>' : '') +
+        (m.devuelve || (m.vinc && m.vinc.length) ? '<p class="frase">↩️ Devolución de ' + (m.vinc && m.vinc.length ? m.vinc.map(function (id) { var x = movimiento(id); return x ? '«' + esc(x.concepto) + '»' : ''; }).join(', ') : '«' + esc(m.devuelve) + '»') + '.</p><button class="boton ancho" data-accion="no-devuelve">No es una devolución</button>' : '') +
+        (m.importe > 0 && !m.devuelve && !(m.vinc && m.vinc.length) && !esCobro ? '<button class="boton ancho" data-accion="devolver">↩️ Me lo están devolviendo</button>' : '') +
         '<button class="boton ancho peligro" data-accion="borrar-mov">Borrar este movimiento</button>';
     } else if (h.tipo === 'devolver') {
       var bz = movimiento(h.id);
       if (!bz) return '';
-      // Primero las compras de importe más parecido; a igualdad, las más recientes.
-      var compras = S.estado.movimientos.filter(function (x) {
-        var dias = CH.aDias(bz.fecha) - CH.aDias(x.fecha);
-        return x.importe < 0 && x.cat !== 'traspaso' && x.cat !== 'tarjeta' && dias >= -7 && dias <= 90;
-      }).sort(function (a, b) {
-        return Math.abs(-a.importe - bz.importe) - Math.abs(-b.importe - bz.importe) || (a.fecha < b.fecha ? 1 : -1);
-      }).slice(0, 15);
-      dentro = '<h2>¿Qué compra os devuelven?</h2><p>Os han dado <b>' + CH.euros(bz.importe) + '</b>. Arriba salen las compras más parecidas.</p>' +
-        (compras.length ? '<ul class="lista">' + compras.map(function (x) { return filaMov(x).replace('data-accion="mov"', 'data-accion="es-de"'); }).join('') + '</ul>' : '<p class="vacio">No veo ninguna compra de antes. Subid el extracto donde aparece.</p>');
+      dentro = '<h2>¿Qué gastos os devuelven?</h2><p>Os han dado <b>' + CH.euros(bz.importe) + '</b>. Marcad los gastos que paga este Bizum.</p>' +
+        '<ul class="lista marcas">' + candidatasDev(bz, h.sel).map(function (x) {
+          return '<li><label class="casilla"><input type="checkbox" data-cambio="dev-marca" data-id="' + esc(x.id) + '"' + (h.sel.indexOf(x.id) >= 0 ? ' checked' : '') + '> ' +
+            esc(x.concepto) + ' · ' + CH.fechaCorta(x.fecha) + ' · <b>' + CH.euros(-x.importe) + '</b></label></li>';
+        }).join('') + '</ul><div id="dev-resumen">' + resumenDev(h, bz) + '</div>';
     } else if (h.tipo === 'confirmar') {
       dentro = '<h2>' + esc(h.titulo) + '</h2><p>' + esc(h.texto) + '</p><button class="boton ancho peligro" data-accion="confirmar">' + esc(h.boton) + '</button>';
     }
@@ -641,6 +682,7 @@
   function confirmar(titulo, texto, boton, si) { S.hoja = { tipo: 'confirmar', titulo: titulo, texto: texto, boton: boton, si: si }; }
 
   function pintar() {
+    CH.netoInvalidar();
     var vistas = { repaso: vistaRepaso, todo: vistaTodo, graficos: vistaGraficos, extracto: vistaExtracto, ajustes: vistaAjustes };
     document.documentElement.classList.toggle('letra-grande', S.estado.ajustes.letra === 'grande');
     $('#demo').hidden = !S.demo;
@@ -677,6 +719,14 @@
   function ponerCobro(clave) {
     if (S.estado.cobros.indexOf(clave) < 0) S.estado.cobros.push(clave);
     guardar();
+  }
+
+  // Enlaza un Bizum con sus gastos. Desde ahí, ninguno de los dos cuenta (suma cero).
+  function enlazar(bz, ids, dif) {
+    bz.vinc = ids.slice(); bz.dif = dif || undefined; delete bz.noDev; delete bz.devuelve; delete bz.devId;
+    if (!bz.dif) delete bz.dif;
+    S.hoja = null; guardar();
+    S.aviso = 'Hecho. Ese Bizum y esos gastos suman cero y ya no cuentan.';
   }
 
   var ACCIONES = {
@@ -748,16 +798,31 @@
       if (!todos || todos.checked) S.estado.movimientos.forEach(function (x) { if (x.cat === 'sin' && x.importe < 0) x.cat = CH.clasificar(x, S.estado.reglas); });
       guardar();
     },
-    devolver: function () { S.hoja = { tipo: 'devolver', id: S.hoja.id }; },
-    // Solo cambia este ingreso: no se aprende como regla para otros Bizum.
-    'es-de': function (id) {
-      var bz = movimiento(S.hoja.id), compra = movimiento(id);
-      bz.cat = compra.cat; bz.devuelve = compra.concepto; S.hoja = null; guardar();
-      S.aviso = 'Hecho. Esos ' + CH.euros(bz.importe) + ' restan de ' + categoria(compra.cat).nombre + '.';
+    devolver: function () { S.hoja = { tipo: 'devolver', id: S.hoja.id, sel: [] }; },
+    'sug-si': function (id) {
+      var p = id.split(':'), x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+p[0]];
+      var o = x && x.opciones[+p[1]];
+      if (!o) return;
+      var ids = o.gastos.map(function (g) { return g.id; });
+      if (o.dif === 0) { enlazar(x.bizum, ids, null); return; }
+      S.hoja = { tipo: 'devolver', id: x.bizum.id, sel: ids };
+    },
+    'sug-elegir': function (n) {
+      var x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+n];
+      if (x) S.hoja = { tipo: 'devolver', id: x.bizum.id, sel: [] };
+    },
+    'sug-no': function (n) {
+      var x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+n];
+      if (x) { x.bizum.noDev = true; guardar(); }
+    },
+    'guardar-dev': function () {
+      var bz = movimiento(S.hoja.id), sel = S.hoja.sel, dif = $('#dev-dif') ? $('#dev-dif').value : null;
+      if (!bz || !sel.length) return;
+      enlazar(bz, sel, dif);
     },
     'no-devuelve': function () {
       var m = movimiento(S.hoja.id);
-      m.cat = 'ingreso'; delete m.devuelve; S.hoja = null; guardar();
+      m.cat = 'ingreso'; delete m.devuelve; delete m.devId; delete m.vinc; delete m.dif; m.noDev = true; S.hoja = null; guardar();
     },
     'borrar-mov': function () {
       var id = S.hoja.id;
@@ -868,6 +933,18 @@
         else confirmar('¿Recuperar esta copia?', 'Tiene ' + e.movimientos.length + ' movimientos. Sustituye a lo que hay ahora.', 'Sí, recuperar', function () { S.estado = e; S.aviso = 'Copia recuperada.'; });
         pintar();
       });
+    }
+    if (t.dataset.cambio === 'dev-marca' || t.dataset.cambio === 'dev-dif') {
+      var h = S.hoja, bz2 = h && movimiento(h.id);
+      if (!bz2) return;
+      if (t.dataset.cambio === 'dev-dif') h.dif = t.value;
+      else {
+        var i2 = h.sel.indexOf(t.dataset.id);
+        if (t.checked && i2 < 0) h.sel.push(t.dataset.id); else if (!t.checked && i2 >= 0) h.sel.splice(i2, 1);
+        h.dif = null;
+      }
+      if (t.dataset.cambio === 'dev-marca') $('#dev-resumen').innerHTML = resumenDev(h, bz2);
+      return;
     }
     if (t.dataset.cambio === 'mes-sel') S.mes = +t.value;
     else if (t.dataset.cambio === 'cmp-a') S.cmpA = +t.value;

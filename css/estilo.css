@@ -215,3 +215,13 @@ nav button.anadir { background: var(--verde); color: var(--sobre); }
 .serie .cifra { font-weight: 700; white-space: nowrap; text-align: right; }
 .g-punto { stroke-width: 2; }
 nav button { font-size: .8rem; }
+
+.sugerencia { padding: .6rem 0; border-top: 1px solid var(--linea, rgba(255,255,255,.12)); }
+.sugerencia:first-of-type { border-top: 0; }
+.sugerencia p { margin: 0 0 .6rem; }
+.mandos-sug { display: flex; gap: .7rem; }
+.mandos-sug .boton { flex: 1; }
+.boton.opcion { display: block; width: 100%; text-align: left; margin-bottom: .5rem; }
+.lista.marcas { max-height: 38vh; overflow-y: auto; }
+.lista.marcas .casilla { display: block; padding: .5rem 0; }
+#dev-resumen select { width: 100%; margin: .4rem 0 .8rem; }

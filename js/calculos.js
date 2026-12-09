@@ -72,6 +72,9 @@
 
   // El pago de una tarjeta no cuenta si ya está subido el detalle de esa tarjeta.
   CH.categoriaReal = function (m, todos) {
+    var nt = CH.neto(todos);
+    if (nt.bizums[m.id]) return 'traspaso';
+    if (nt.compras[m.id] && nt.compras[m.id].neutro >= -m.importe) return 'traspaso';
     if (m.cat !== 'tarjeta') return m.cat;
     var cuenta = /CORTE INGLES|\bE\.?C\.?I\b/.test(CH.normalizar(m.concepto)) ? 'eci' : 'tarjeta';
     var d = aDias(m.fecha);
@@ -103,14 +106,84 @@
     return { saldo: ultimo.saldo, fecha: fecha };
   };
 
+  // Bizums recibidos sin explicar (de los últimos 60 días de datos) y, para cada uno, hasta 3 grupos de
+  // 1 a 3 gastos recientes cuya suma se parece al Bizum (un gasto: menos de 3 € o un 10 % de diferencia; dos o tres: menos de 1 € o un 2 %).
+  // Solo se propone: tu padre decide.
+  CH.sugerirDevoluciones = function (movs, cobros) {
+    var usadas = {}, ultima = '';
+    movs.forEach(function (m) { (m.vinc || []).forEach(function (id) { usadas[id] = true; }); if (m.fecha > ultima) ultima = m.fecha; });
+    if (!ultima) return [];
+    var desde = aDias(ultima) - 60, res = [];
+    movs.filter(function (b) {
+      return b.importe >= 100 && b.cat === 'ingreso' && !(b.vinc && b.vinc.length) && !b.devuelve && !b.noDev && aDias(b.fecha) >= desde &&
+        /BIZUM/.test(CH.normalizar(b.concepto)) && !CH.esCobro(b, cobros || []);
+    }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).forEach(function (b) {
+      var pool = movs.filter(function (x) {
+        if (x.importe >= 0 || usadas[x.id] || x.cat === 'traspaso' || x.cat === 'tarjeta' || x.cat === 'ingreso') return false;
+        var dias = aDias(b.fecha) - aDias(x.fecha);
+        return dias >= -2 && dias <= 30;
+      }).sort(function (p, q) { return p.fecha < q.fecha ? 1 : -1; }).slice(0, 24);
+      var tol = Math.max(300, b.importe * 0.1), cand = [];
+      function prueba(g) {
+        var suma = g.reduce(function (t, x) { return t - x.importe; }, 0), dif = Math.abs(suma - b.importe);
+        if (dif <= (g.length > 1 ? Math.max(100, b.importe * 0.02) : tol)) cand.push({ gastos: g, suma: suma, dif: dif });
+      }
+      for (var i = 0; i < pool.length; i++) {
+        prueba([pool[i]]);
+        for (var j = i + 1; j < pool.length; j++) {
+          prueba([pool[i], pool[j]]);
+          for (var k = j + 1; k < pool.length; k++) prueba([pool[i], pool[j], pool[k]]);
+        }
+      }
+      cand.sort(function (p, q) { return p.dif - q.dif || p.gastos.length - q.gastos.length; });
+      var opciones = cand.slice(0, 3);
+      if (opciones.length) opciones[0].gastos.forEach(function (x) { usadas[x.id] = true; });
+      res.push({ bizum: b, opciones: opciones });
+    });
+    return res;
+  };
+
+  // Bizum que devuelve gastos: juego de suma cero. Ni el Bizum ni los gastos enlazados cuentan.
+  // Lo que no cuadra (de más o de menos) va a donde diga el Bizum en `dif`.
+  var cacheNeto = null;
+  CH.netoInvalidar = function () { cacheNeto = null; };
+  CH.neto = function (todos) {
+    if (cacheNeto && cacheNeto.ref === todos && cacheNeto.n === todos.length) return cacheNeto.val;
+    var res = { compras: {}, bizums: {} }, por = null;
+    todos.forEach(function (b) {
+      if (!b.vinc || !b.vinc.length) return;
+      if (!por) { por = {}; todos.forEach(function (m) { por[m.id] = m; }); }
+      var compras = b.vinc.map(function (id) { return por[id]; }).filter(function (x) { return x && x.importe < 0; });
+      if (!compras.length) return;
+      var suma = compras.reduce(function (t, x) { return t - x.importe; }, 0), resto = b.importe;
+      var otra = b.dif && b.dif !== 'ingreso' && b.dif !== 'orig' ? b.dif : null;
+      compras.forEach(function (x) {
+        var n = Math.min(-x.importe, Math.max(resto, 0));
+        resto -= n;
+        res.compras[x.id] = { neutro: n, destino: otra };
+      });
+      res.bizums[b.id] = { exceso: Math.max(b.importe - suma, 0), otra: otra };
+    });
+    cacheNeto = { ref: todos, n: todos.length, val: res };
+    return res;
+  };
+
   CH.resumen = function (movs, todos) {
-    var entra = 0, sale = 0, porCat = {};
+    var entra = 0, sale = 0, porCat = {}, nt = CH.neto(todos);
     movs.forEach(function (m) {
-      var c = CH.categoriaReal(m, todos);
+      var z = nt.bizums[m.id];
+      if (z) {
+        if (z.exceso > 0) {
+          if (z.otra) { porCat[z.otra] = (porCat[z.otra] || 0) - z.exceso; sale -= z.exceso; } else entra += z.exceso;
+        }
+        return;
+      }
+      var c = CH.categoriaReal(m, todos), imp = m.importe, k = nt.compras[m.id];
       if (c === 'traspaso') return;
-      if (c === 'ingreso') { entra += m.importe; return; }
-      porCat[c] = (porCat[c] || 0) - m.importe; // una devolución resta
-      sale -= m.importe;
+      if (k && k.neutro > 0) { imp = m.importe + k.neutro; if (k.destino) c = k.destino; }
+      if (c === 'ingreso') { entra += imp; return; }
+      porCat[c] = (porCat[c] || 0) - imp; // una devolución resta
+      sale -= imp;
     });
     return { entra: entra, sale: sale, queda: entra - sale, porCat: porCat };
   };

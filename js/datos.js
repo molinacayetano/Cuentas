@@ -93,7 +93,8 @@
         [8, 'ZARA', -4995], [8, 'SPOTIFY', -1099],
         [9, 'COMISION MANTENIMIENTO CUENTA', -1500], [9, 'RECIBO MAPFRE SEGURO HOGAR', -3150],
         [10, 'MERCADONA', -10230], [11, 'BIZUM ENVIADO A PERSONA INVENTADA', -2500],
-        [11, 'CAFETERIA LA PLAZA', -1240]
+        [11, 'CAFETERIA LA PLAZA', -1240],
+        [5, 'ESTANCO EL EJEMPLO', -4000], [8, 'ESTANCO EL EJEMPLO', -5500], [9, 'BIZUM RECIBIDO DE PERSONA INVENTADA', 4000], [12, 'BIZUM RECIBIDO DE OTRA PERSONA INVENTADA', 6740]
       ];
       if (!esActual) l.push([16, 'MERCADONA', -11200], [20, 'PARKING CENTRO', -1450], [24, 'DECATHLON', -6400]);
       l.forEach(function (x) { filas.push([base + x[0], x[1], x[2]]); });
