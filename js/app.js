@@ -394,7 +394,9 @@
     var cub = CH.cubiertoPorOtros(S.estado.movimientos, bz.id);
     return S.estado.movimientos.filter(function (x) {
       if (x.importe >= 0 || x.cat === 'traspaso' || x.cat === 'tarjeta') return false;
-      if (h.partes[x.id] || h.extra.indexOf(x.id) >= 0) return true;
+      if (h.partes[x.id]) return true;
+      if (h.ocultos.indexOf(x.id) >= 0) return false;
+      if (h.extra.indexOf(x.id) >= 0) return true;
       var dias = CH.aDias(bz.fecha) - CH.aDias(x.fecha);
       return gastoLibre(x, cub) && dias >= -7 && dias <= 60;
     }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).slice(0, 40);
@@ -449,7 +451,7 @@
         }).join('') + '</select><ul class="lista marcas" id="dev-res">' + resultadosDev(bz, h) + '</ul><button class="boton ancho" data-accion="dev-atras">Volver</button>';
     }
     var hay = Object.keys(h.partes).length, txt = resto > 0 ? 'Quedan <b>' + CH.euros(resto) + '</b>. Tocad un gasto y poned cuánto paga.' : 'Completo. Tocad uno para cambiarlo.';
-    var lista = '<p class="frase" style="font-size:1rem">' + txt + '</p><ul class="lista marcas">' + filasDev(bz, h) + '</ul>' +
+    var lista = '<p class="frase" style="font-size:1rem">' + txt + '</p><ul class="lista marcas">' + filasDev(bz, h) + '</ul><p class="pista">Un gasto que no es: deslizadlo hacia la derecha.</p>' +
       '<button class="boton ancho" data-accion="dev-buscar">🔍 Buscar otro gasto</button>';
     if (hay) {
       lista += '<div id="dev-pie">' + pieDev(h, bz) + '</div>';
@@ -808,7 +810,7 @@
 
   // Enlaza un Bizum con sus gastos. Desde ahí, ninguno de los dos cuenta (suma cero).
   function nuevaHojaDev(id, partes) {
-    return { tipo: 'devolver', id: id, partes: partes, extra: [], editar: null, buscar: false, q: '', mes: '', dif: 'ingreso' };
+    return { tipo: 'devolver', id: id, partes: partes, extra: [], ocultos: [], editar: null, buscar: false, q: '', mes: '', dif: 'ingreso' };
   }
   function enlazar(bz, partes, dif) {
     bz.vinc = Object.keys(partes); bz.partes = {};
@@ -908,6 +910,7 @@
     },
     'dev-editar': function (id) {
       var h = S.hoja, bz = movimiento(h.id);
+      if (ACCIONES.__arrastre) { ACCIONES.__arrastre = false; return false; }
       if (!h.partes[id] && restoDev(h, bz) <= 0) return false;
       if (!h.partes[id] && h.extra.indexOf(id) < 0) h.extra.push(id);
       h.editar = id; h.buscar = false;
@@ -1014,6 +1017,31 @@
       });
     }
   };
+
+  // Deslizar a la derecha un gasto de la hoja del Bizum lo descarta y sale otro.
+  (function () {
+    var ini = null;
+    document.addEventListener('pointerdown', function (ev) {
+      var f = S.hoja && S.hoja.tipo === 'devolver' && !S.hoja.editar && !S.hoja.buscar && ev.target.closest('.lista.marcas .fila:not(.elegida)');
+      ini = f ? { x: ev.clientX, y: ev.clientY, f: f, mov: false } : null;
+    });
+    document.addEventListener('pointermove', function (ev) {
+      if (!ini) return;
+      var dx = ev.clientX - ini.x, dy = ev.clientY - ini.y;
+      if (!ini.mov && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) ini.mov = true;
+      if (ini.mov) { ini.f.style.transform = 'translateX(' + Math.max(0, dx) + 'px)'; ini.f.style.opacity = Math.max(.3, 1 - dx / 300); }
+    });
+    function fin(ev) {
+      if (!ini) return;
+      var dx = ev.clientX - ini.x, f = ini.f, hubo = ini.mov;
+      ini = null;
+      if (hubo) ACCIONES.__arrastre = true;
+      if (hubo && dx > 90) { S.hoja.ocultos.push(f.dataset.id); ACCIONES.__arrastre = false; pintar(); }
+      else { f.style.transform = ''; f.style.opacity = ''; if (hubo) setTimeout(function () { ACCIONES.__arrastre = false; }, 0); }
+    }
+    document.addEventListener('pointerup', fin);
+    document.addEventListener('pointercancel', function () { if (ini) { ini.f.style.transform = ''; ini.f.style.opacity = ''; ini = null; } });
+  })();
 
   document.addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-accion]');
