@@ -294,12 +294,13 @@
     if (!l.length) return '';
     return '<details class="desplegable"><summary>Bizums y diferencias (' + l.length + ')</summary>' + l.map(function (b) {
       var gs = b.vinc.map(function (id) { return por[id]; }).filter(Boolean);
-      var suma = gs.reduce(function (t, x) { return t - x.importe; }, 0), d = b.importe - suma, fin;
+      var suma = gs.reduce(function (t, x) { return t + (b.partes ? (b.partes[x.id] || 0) : -x.importe); }, 0), d = b.importe - suma, fin;
       if (d === 0) fin = 'Cuadra.';
+      else if (b.partes) fin = 'Sin gasto: ' + CH.euros(d) + (b.dif ? ' → resta de ' + esc(categoria(b.dif).nombre) : ' → dinero que entra') + '.';
       else if (d < 0) fin = 'No devolvieron ' + CH.euros(-d) + (b.dif && b.dif !== 'orig' ? ' → ' + esc(categoria(b.dif).nombre) : ' → sigue en su categoría') + '.';
       else fin = 'Sobraron ' + CH.euros(d) + (b.dif && b.dif !== 'ingreso' ? ' → resta de ' + esc(categoria(b.dif).nombre) : ' → dinero que entra') + '.';
       return '<p class="sugerencia"><b>Bizum de ' + CH.euros(b.importe) + '</b> (' + CH.fechaCorta(b.fecha) + ') paga: ' +
-        gs.map(function (x) { return esc(x.concepto) + ' ' + CH.euros(-x.importe); }).join(', ') + '. ' + fin + '</p>';
+        gs.map(function (x) { return esc(x.concepto) + ' ' + (b.partes ? CH.euros(b.partes[x.id] || 0) + (b.partes[x.id] < -x.importe ? ' de ' + CH.euros(-x.importe) : '') : CH.euros(-x.importe)); }).join(', ') + '. ' + fin + '</p>';
     }).join('') + '</details>';
   }
 
@@ -374,34 +375,94 @@
       '</div>';
   }
 
-  // Gastos que se pueden marcar: los de las últimas semanas que no pagan ya otro Bizum.
-  function candidatasDev(bz, sel) {
-    var usados = {};
-    S.estado.movimientos.forEach(function (m) { if (m !== bz) (m.vinc || []).forEach(function (id) { usados[id] = true; }); });
+  // ---- Hoja «¿Qué gastos os devuelven?» (barra que se llena) ----
+  var MESES_ES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  function sumaPartes(h) { return Object.keys(h.partes).reduce(function (t, id) { return t + h.partes[id]; }, 0); }
+  function restoDev(h, bz) { return bz.importe - sumaPartes(h); }
+  // Reparte el Bizum entre los gastos por orden, sin pasarse de lo que cuesta cada uno.
+  function asignar(bz, ids) {
+    var resto = bz.importe, p = {};
+    ids.forEach(function (id) {
+      var x = movimiento(id), n = x ? Math.min(-x.importe, resto) : 0;
+      if (n > 0) { p[id] = n; resto -= n; }
+    });
+    return p;
+  }
+  function gastoLibre(x, cub) { return x.importe < 0 && x.cat !== 'traspaso' && x.cat !== 'tarjeta' && (cub[x.id] || 0) < -x.importe; }
+  // Lista de la hoja: los gastos de las últimas semanas, más los que él ya ha elegido o buscado.
+  function candidatasDev(bz, h) {
+    var cub = CH.cubiertoPorOtros(S.estado.movimientos, bz.id);
     return S.estado.movimientos.filter(function (x) {
       if (x.importe >= 0 || x.cat === 'traspaso' || x.cat === 'tarjeta') return false;
-      if (sel.indexOf(x.id) >= 0) return true;
+      if (h.partes[x.id] || h.extra.indexOf(x.id) >= 0) return true;
       var dias = CH.aDias(bz.fecha) - CH.aDias(x.fecha);
-      return !usados[x.id] && dias >= -7 && dias <= 60;
+      return gastoLibre(x, cub) && dias >= -7 && dias <= 60;
     }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).slice(0, 40);
   }
-
-  // Cuánto suman los gastos marcados y qué hacer con lo que no cuadra.
-  function resumenDev(h, bz) {
-    var suma = h.sel.reduce(function (t, id) { var x = movimiento(id); return t - (x ? x.importe : 0); }, 0);
-    if (!h.sel.length) return '<p class="pista">Marcad al menos un gasto.</p>';
-    var d = bz.importe - suma;
-    var cats = S.estado.categorias.map(function (c) { return c; });
-    var txt = '<p class="frase">Marcados: ' + CH.euros(suma) + '. Bizum: ' + CH.euros(bz.importe) + '.</p>';
-    if (d === 0) { txt += '<p class="pista">Cuadra.</p>'; }
-    else {
-      var falta = d < 0, n = CH.euros(Math.abs(d));
-      txt += '<p>' + (falta ? 'Os han devuelto ' + n + ' menos de lo gastado.' : 'Os han dado ' + n + ' más de lo gastado.') + ' Esa parte, ¿cómo la contamos?</p>' +
-        '<select id="dev-dif" data-cambio="dev-dif" aria-label="Qué hacer con la diferencia">' +
-        '<option value="' + (falta ? 'orig' : 'ingreso') + '"' + (!h.dif || h.dif === 'orig' || h.dif === 'ingreso' ? ' selected' : '') + '>' + (falta ? 'Sigue siendo gasto de su categoría' : 'Dinero que entra') + '</option>' +
-        cats.map(function (c) { return '<option value="' + esc(c.id) + '"' + (h.dif === c.id ? ' selected' : '') + '>' + (falta ? 'Pasarla a: ' : 'Restarla de: ') + c.icono + ' ' + esc(c.nombre) + '</option>'; }).join('') + '</select>';
+  function filasDev(bz, h) {
+    var resto = restoDev(h, bz);
+    return candidatasDev(bz, h).map(function (x) {
+      var p = h.partes[x.id], k = categoria(x.cat);
+      return '<li><button class="fila' + (p ? ' elegida' : '') + '" data-accion="dev-editar" data-id="' + esc(x.id) + '"' + (!p && resto <= 0 ? ' style="opacity:.5"' : '') + '><span class="icono">' + (p ? '✅' : '⚪') + '</span><span class="texto"><b>' + esc(x.concepto) + '</b><small>' +
+        CH.fechaCorta(x.fecha) + ' · ' + esc(k.nombre) + (p ? ' · cubre ' + CH.euros(p) + (p < -x.importe ? ' (una parte)' : '') : '') + '</small></span><span class="cifra">' + CH.euros(-x.importe) + '</span></button></li>';
+    }).join('');
+  }
+  // Búsqueda libre entre todos los gastos, de cualquier mes.
+  function resultadosDev(bz, h) {
+    var cub = CH.cubiertoPorOtros(S.estado.movimientos, bz.id), q = CH.normalizar(h.q || '');
+    var l = S.estado.movimientos.filter(function (x) {
+      if (!gastoLibre(x, cub) || h.partes[x.id]) return false;
+      if (h.mes && x.fecha.slice(0, 7) !== h.mes) return false;
+      return !q || CH.normalizar(x.concepto).indexOf(q) >= 0;
+    }).sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).slice(0, 30);
+    if (!l.length) return '<li><p class="pista">No hay gastos así.</p></li>';
+    return l.map(function (x) {
+      return '<li><button class="fila" data-accion="dev-editar" data-id="' + esc(x.id) + '"><span class="icono">' + categoria(x.cat).icono + '</span><span class="texto"><b>' + esc(x.concepto) + '</b><small>' +
+        CH.fechaCorta(x.fecha) + '</small></span><span class="cifra">' + CH.euros(-x.importe) + '</span></button></li>';
+    }).join('');
+  }
+  function mesesDev() {
+    var m = {};
+    S.estado.movimientos.forEach(function (x) { if (x.importe < 0) m[x.fecha.slice(0, 7)] = true; });
+    return Object.keys(m).sort().reverse();
+  }
+  function hojaDevolver(h) {
+    var bz = movimiento(h.id);
+    if (!bz) return '';
+    var resto = restoDev(h, bz), pct = Math.max(0, Math.min(100, Math.round((bz.importe - resto) / bz.importe * 100)));
+    var cab = '<h2>¿Qué gastos os devuelven?</h2><p>Os han dado <b>' + CH.euros(bz.importe) + '</b>.</p><div class="barra-dev"><span style="width:' + pct + '%"></span></div>';
+    if (h.editar) {
+      var g = movimiento(h.editar), actual = h.partes[h.editar] || 0, libre = resto + actual, def = Math.min(libre, -g.importe);
+      return '<h2>' + esc(g.concepto) + ' · ' + CH.euros(-g.importe) + '</h2><p class="pista">' + CH.fechaCorta(g.fecha) + '</p>' + cab.slice(cab.indexOf('<p>')) +
+        '<p>Quedan <b>' + CH.euros(libre) + '</b> del Bizum. ¿Cuánto paga de este gasto?</p>' +
+        '<div class="cantidad"><input id="dev-cant" inputmode="decimal" value="' + CH.euros(actual || def).replace(' €', '') + '" aria-label="Cantidad en euros"> €</div>' +
+        '<div class="mandos-sug"><button class="boton" data-accion="dev-fijar" data-id="' + def + '">' + (def === -g.importe ? 'Todo el gasto: ' : 'Lo que queda: ') + CH.euros(def) + '</button>' +
+        (-g.importe <= libre && -g.importe !== def ? '<button class="boton" data-accion="dev-fijar" data-id="' + (-g.importe) + '">Todo: ' + CH.euros(-g.importe) + '</button>' : '') + '</div>' +
+        '<p class="error" id="dev-err"></p><button class="boton principal ancho" data-accion="dev-poner">Poner</button>' +
+        (actual ? '<button class="boton ancho" data-accion="dev-quitar">Quitar este gasto</button>' : '') +
+        '<button class="boton ancho" data-accion="dev-atras">Atrás</button>';
     }
-    return txt + '<button class="boton principal ancho" data-accion="guardar-dev">Guardar</button>';
+    if (h.buscar) {
+      return '<h2>Buscar el gasto</h2><input id="dev-q" type="search" placeholder="Nombre, por ejemplo gasolina" value="' + esc(h.q || '') + '" aria-label="Buscar gasto">' +
+        '<select id="dev-mes" aria-label="Mes"><option value="">Todos los meses</option>' + mesesDev().map(function (k) {
+          return '<option value="' + k + '"' + (h.mes === k ? ' selected' : '') + '>' + MESES_ES[+k.slice(5) - 1] + ' ' + k.slice(0, 4) + '</option>';
+        }).join('') + '</select><ul class="lista marcas" id="dev-res">' + resultadosDev(bz, h) + '</ul><button class="boton ancho" data-accion="dev-atras">Volver</button>';
+    }
+    var hay = Object.keys(h.partes).length, txt = resto > 0 ? 'Quedan <b>' + CH.euros(resto) + '</b>. Tocad un gasto y poned cuánto paga.' : 'Completo. Tocad uno para cambiarlo.';
+    var lista = '<p class="frase" style="font-size:1rem">' + txt + '</p><ul class="lista marcas">' + filasDev(bz, h) + '</ul>' +
+      '<button class="boton ancho" data-accion="dev-buscar">🔍 Buscar otro gasto</button>';
+    if (hay) {
+      lista += '<div id="dev-pie">' + pieDev(h, bz) + '</div>';
+    }
+    return cab + lista;
+  }
+  function pieDev(h, bz) {
+    var resto = restoDev(h, bz), t = '';
+    if (resto > 0) {
+      t += '<p>Quedan ' + CH.euros(resto) + ' del Bizum sin gasto. ¿Cómo los contamos?</p><select id="dev-dif" data-cambio="dev-dif" aria-label="Qué hacer con lo que sobra">' +
+        '<option value="ingreso">Dinero que entra</option>' + S.estado.categorias.map(function (c) { return '<option value="' + esc(c.id) + '"' + (h.dif === c.id ? ' selected' : '') + '>Restarlo de: ' + c.icono + ' ' + esc(c.nombre) + '</option>'; }).join('') + '</select>';
+    }
+    return t + '<button class="boton principal ancho" data-accion="guardar-dev">Guardar</button>';
   }
 
   // Bizums nuevos sin explicar: él los asocia a sus gastos. Nada se enlaza solo.
@@ -690,17 +751,12 @@
         '<button class="boton principal ancho" data-accion="guardar-mov">Guardar categoría</button>' +
         (m.importe < 0 ? '<button class="boton ancho" data-accion="fijo" data-id="' + (esFijo ? 'no' : 'si') + '">' + (esFijo ? 'Quitar de pagos fijos' : 'Es un pago fijo') + '</button>' : '') +
         (m.importe > 0 && m.cat === 'ingreso' ? '<button class="boton ancho" data-accion="mov-cobro">' + (esCobro ? 'Ya no es nuestro cobro' : 'Es nuestro cobro') + '</button>' : '') +
-        (m.devuelve || (m.vinc && m.vinc.length) ? '<p class="frase">↩️ Devolución de ' + (m.vinc && m.vinc.length ? m.vinc.map(function (id) { var x = movimiento(id); return x ? '«' + esc(x.concepto) + '»' : ''; }).join(', ') : '«' + esc(m.devuelve) + '»') + '.</p><button class="boton ancho" data-accion="no-devuelve">No es una devolución</button>' : '') +
+        (m.devuelve || (m.vinc && m.vinc.length) ? '<p class="frase">↩️ Devolución de ' + (m.vinc && m.vinc.length ? m.vinc.map(function (id) { var x = movimiento(id); return x ? '«' + esc(x.concepto) + '»' + (m.partes && m.partes[id] ? ' (' + CH.euros(m.partes[id]) + ')' : '') : ''; }).join(', ') : '«' + esc(m.devuelve) + '»') + '.</p><button class="boton ancho" data-accion="no-devuelve">No es una devolución</button>' : '') +
         (m.importe > 0 && !m.devuelve && !(m.vinc && m.vinc.length) && !esCobro ? '<button class="boton ancho" data-accion="devolver">↩️ Me lo están devolviendo</button>' : '') +
         '<button class="boton ancho peligro" data-accion="borrar-mov">Borrar este movimiento</button>';
     } else if (h.tipo === 'devolver') {
-      var bz = movimiento(h.id);
-      if (!bz) return '';
-      dentro = '<h2>¿Qué gastos os devuelven?</h2><p>Os han dado <b>' + CH.euros(bz.importe) + '</b>. Marcad los gastos que paga este Bizum.</p>' +
-        '<ul class="lista marcas">' + candidatasDev(bz, h.sel).map(function (x) {
-          return '<li><label class="casilla"><input type="checkbox" data-cambio="dev-marca" data-id="' + esc(x.id) + '"' + (h.sel.indexOf(x.id) >= 0 ? ' checked' : '') + '> ' +
-            esc(x.concepto) + ' · ' + CH.fechaCorta(x.fecha) + ' · <b>' + CH.euros(-x.importe) + '</b></label></li>';
-        }).join('') + '</ul><div id="dev-resumen">' + resumenDev(h, bz) + '</div>';
+      dentro = hojaDevolver(h);
+      if (!dentro) return '';
     } else if (h.tipo === 'confirmar') {
       dentro = '<h2>' + esc(h.titulo) + '</h2><p>' + esc(h.texto) + '</p><button class="boton ancho peligro" data-accion="confirmar">' + esc(h.boton) + '</button>';
     }
@@ -751,8 +807,14 @@
   }
 
   // Enlaza un Bizum con sus gastos. Desde ahí, ninguno de los dos cuenta (suma cero).
-  function enlazar(bz, ids, dif) {
-    bz.vinc = ids.slice(); bz.dif = dif || undefined; delete bz.noDev; delete bz.devuelve; delete bz.devId;
+  function nuevaHojaDev(id, partes) {
+    return { tipo: 'devolver', id: id, partes: partes, extra: [], editar: null, buscar: false, q: '', mes: '', dif: 'ingreso' };
+  }
+  function enlazar(bz, partes, dif) {
+    bz.vinc = Object.keys(partes); bz.partes = {};
+    bz.vinc.forEach(function (id) { bz.partes[id] = partes[id]; });
+    bz.dif = dif && dif !== 'ingreso' ? dif : undefined;
+    delete bz.noDev; delete bz.devuelve; delete bz.devId;
     if (!bz.dif) delete bz.dif;
     S.hoja = null; guardar();
     S.aviso = 'Hecho. Ese Bizum y esos gastos suman cero y ya no cuentan.';
@@ -827,31 +889,49 @@
       if (!todos || todos.checked) S.estado.movimientos.forEach(function (x) { if (x.cat === 'sin' && x.importe < 0) x.cat = CH.clasificar(x, S.estado.reglas); });
       guardar();
     },
-    devolver: function () { S.hoja = { tipo: 'devolver', id: S.hoja.id, sel: [] }; },
+    devolver: function () { S.hoja = nuevaHojaDev(S.hoja.id, {}); },
     'sug-si': function (id) {
       var p = id.split(':'), x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+p[0]];
       var o = x && x.opciones[+p[1]];
       if (!o) return;
-      var ids = o.gastos.map(function (g) { return g.id; });
-      if (o.dif === 0) { enlazar(x.bizum, ids, null); return; }
-      S.hoja = { tipo: 'devolver', id: x.bizum.id, sel: ids };
+      var ids = o.gastos.map(function (g) { return g.id; }), partes = asignar(x.bizum, ids);
+      if (o.dif === 0) { enlazar(x.bizum, partes, null); return; }
+      S.hoja = nuevaHojaDev(x.bizum.id, partes);
     },
     'sug-elegir': function (n) {
       var x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+n];
-      if (x) S.hoja = { tipo: 'devolver', id: x.bizum.id, sel: [] };
+      if (x) S.hoja = nuevaHojaDev(x.bizum.id, {});
     },
     'sug-no': function (n) {
       var x = CH.sugerirDevoluciones(S.estado.movimientos, S.estado.cobros)[+n];
       if (x) { x.bizum.noDev = true; guardar(); }
     },
+    'dev-editar': function (id) {
+      var h = S.hoja, bz = movimiento(h.id);
+      if (!h.partes[id] && restoDev(h, bz) <= 0) return false;
+      if (!h.partes[id] && h.extra.indexOf(id) < 0) h.extra.push(id);
+      h.editar = id; h.buscar = false;
+    },
+    'dev-buscar': function () { S.hoja.buscar = true; S.hoja.q = ''; S.hoja.mes = ''; },
+    'dev-atras': function () { S.hoja.editar = null; S.hoja.buscar = false; },
+    'dev-fijar': function (id) { $('#dev-cant').value = CH.euros(+id).replace(' €', ''); $('#dev-err').textContent = ''; return false; },
+    'dev-quitar': function () { var h = S.hoja; delete h.partes[h.editar]; h.editar = null; },
+    'dev-poner': function () {
+      var h = S.hoja, bz = movimiento(h.id), g = movimiento(h.editar), v = CH.aImporte($('#dev-cant').value), libre = restoDev(h, bz) + (h.partes[h.editar] || 0), e = '';
+      if (!(v > 0)) e = 'Escribid una cantidad.';
+      else if (v > libre) e = 'Solo quedan ' + CH.euros(libre) + ' del Bizum.';
+      else if (v > -g.importe) e = 'Ese gasto es de ' + CH.euros(-g.importe) + '.';
+      if (e) { $('#dev-err').textContent = e; return false; }
+      h.partes[h.editar] = v; h.editar = null;
+    },
     'guardar-dev': function () {
-      var bz = movimiento(S.hoja.id), sel = S.hoja.sel, dif = $('#dev-dif') ? $('#dev-dif').value : null;
-      if (!bz || !sel.length) return;
-      enlazar(bz, sel, dif);
+      var bz = movimiento(S.hoja.id), h = S.hoja;
+      if (!bz || !Object.keys(h.partes).length) return;
+      enlazar(bz, h.partes, restoDev(h, bz) > 0 ? h.dif : null);
     },
     'no-devuelve': function () {
       var m = movimiento(S.hoja.id);
-      m.cat = 'ingreso'; delete m.devuelve; delete m.devId; delete m.vinc; delete m.dif; m.noDev = true; S.hoja = null; guardar();
+      m.cat = 'ingreso'; delete m.devuelve; delete m.devId; delete m.vinc; delete m.partes; delete m.dif; m.noDev = true; S.hoja = null; guardar();
     },
     'borrar-mov': function () {
       var id = S.hoja.id;
@@ -963,18 +1043,8 @@
         pintar();
       });
     }
-    if (t.dataset.cambio === 'dev-marca' || t.dataset.cambio === 'dev-dif') {
-      var h = S.hoja, bz2 = h && movimiento(h.id);
-      if (!bz2) return;
-      if (t.dataset.cambio === 'dev-dif') h.dif = t.value;
-      else {
-        var i2 = h.sel.indexOf(t.dataset.id);
-        if (t.checked && i2 < 0) h.sel.push(t.dataset.id); else if (!t.checked && i2 >= 0) h.sel.splice(i2, 1);
-        h.dif = null;
-      }
-      if (t.dataset.cambio === 'dev-marca') $('#dev-resumen').innerHTML = resumenDev(h, bz2);
-      return;
-    }
+    if (t.dataset.cambio === 'dev-dif') { if (S.hoja) S.hoja.dif = t.value; return; }
+    if (t.id === 'dev-mes' && S.hoja) { S.hoja.mes = t.value; $('#dev-res').innerHTML = resultadosDev(movimiento(S.hoja.id), S.hoja); return; }
     if (t.dataset.cambio === 'mes-sel') S.mes = +t.value;
     else if (t.dataset.cambio === 'cmp-a') S.cmpA = +t.value;
     else if (t.dataset.cambio === 'cmp-b') S.cmpB = +t.value;
@@ -992,6 +1062,7 @@
   });
 
   document.addEventListener('input', function (ev) {
+    if (ev.target.id === 'dev-q' && S.hoja) { S.hoja.q = ev.target.value; $('#dev-res').innerHTML = resultadosDev(movimiento(S.hoja.id), S.hoja); return; }
     if (ev.target.id !== 'buscar') return;
     S.buscar = ev.target.value;
     $('#movs').innerHTML = agrupados();

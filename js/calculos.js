@@ -110,8 +110,8 @@
   // 1 a 3 gastos recientes cuya suma se parece al Bizum (un gasto: menos de 3 € o un 10 % de diferencia; dos o tres: menos de 1 € o un 2 %).
   // Solo se propone: tu padre decide.
   CH.sugerirDevoluciones = function (movs, cobros) {
-    var usadas = {}, ultima = '';
-    movs.forEach(function (m) { (m.vinc || []).forEach(function (id) { usadas[id] = true; }); if (m.fecha > ultima) ultima = m.fecha; });
+    var usadas = {}, ultima = '', cub = CH.cubiertoPorOtros(movs, null);
+    movs.forEach(function (m) { if (cub[m.id] >= -m.importe) usadas[m.id] = true; if (m.fecha > ultima) ultima = m.fecha; });
     if (!ultima) return [];
     var desde = aDias(ultima) - 60, res = [];
     movs.filter(function (b) {
@@ -147,6 +147,16 @@
   // Lo que no cuadra (de más o de menos) va a donde diga el Bizum en `dif`.
   var cacheNeto = null;
   CH.netoInvalidar = function () { cacheNeto = null; };
+
+  // Cuánto de cada gasto ya pagan otros Bizums (sin contar el de `excepto`). Sin importes guardados = todo el gasto.
+  CH.cubiertoPorOtros = function (todos, excepto) {
+    var r = {};
+    todos.forEach(function (b) {
+      if (b.id === excepto || !b.vinc) return;
+      b.vinc.forEach(function (id) { r[id] = (r[id] || 0) + (b.partes ? (b.partes[id] || 0) : Infinity); });
+    });
+    return r;
+  };
   CH.neto = function (todos) {
     if (cacheNeto && cacheNeto.ref === todos && cacheNeto.n === todos.length) return cacheNeto.val;
     var res = { compras: {}, bizums: {} }, por = null;
@@ -155,6 +165,17 @@
       if (!por) { por = {}; todos.forEach(function (m) { por[m.id] = m; }); }
       var compras = b.vinc.map(function (id) { return por[id]; }).filter(function (x) { return x && x.importe < 0; });
       if (!compras.length) return;
+      if (b.partes) {
+        // Importes elegidos por tu padre: cada gasto se neutraliza solo en lo que dijo. El resto del Bizum va a `dif`.
+        var queda = b.importe, otra2 = b.dif && b.dif !== 'ingreso' && b.dif !== 'orig' ? b.dif : null;
+        compras.forEach(function (x) {
+          var n = Math.min(-x.importe, b.partes[x.id] || 0, Math.max(queda, 0)), antes = res.compras[x.id];
+          queda -= n;
+          res.compras[x.id] = { neutro: Math.min(-x.importe, (antes ? antes.neutro : 0) + n), destino: null };
+        });
+        res.bizums[b.id] = { exceso: Math.max(queda, 0), otra: otra2 };
+        return;
+      }
       var suma = compras.reduce(function (t, x) { return t - x.importe; }, 0), resto = b.importe;
       var otra = b.dif && b.dif !== 'ingreso' && b.dif !== 'orig' ? b.dif : null;
       compras.forEach(function (x) {
