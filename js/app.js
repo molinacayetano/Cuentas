@@ -718,7 +718,7 @@
     var dentro = '';
     if (h.tipo === 'rueda') {
       var cr = contexto();
-      dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(enRueda(cr.items), cr.total || 1).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
+      dentro = '<h2>En qué se ha ido</h2><p class="sub">' + nombrePeriodo(cr) + '</p><div class="rueda-grande">' + CH.quesito(enRueda(cr.items), cr.total || 1, null, 0.035).replace(/data-accion="cat"/g, 'data-accion="trozo"') +
         leyenda(cr.items, cr.total).replace(/data-accion="cat"/g, 'data-accion="de-rueda"') + '<p class="pista">Tocad una categoría de la lista para ver sus gastos.</p></div>';
     } else if (h.tipo === 'icono') {
       var ci = categoria(h.id);

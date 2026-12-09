@@ -9,10 +9,17 @@
   };
 
   // items: [{ id, nombre, color, valor }]
-  CH.quesito = function (items, total, titulo) {
+  // minimo (opcional): parte mínima de la rueda para cada trozo, para poder pulsar los pequeños.
+  CH.quesito = function (items, total, titulo, minimo) {
     var R = 78, C = 2 * Math.PI * R, acumulado = 0;
-    var trozos = items.map(function (it) {
-      var largo = it.valor / total * C;
+    var partes = items.map(function (it) { return it.valor / total; });
+    if (minimo) {
+      partes = partes.map(function (p) { return Math.max(p, minimo); });
+      var suma = partes.reduce(function (s, p) { return s + p; }, 0);
+      partes = partes.map(function (p) { return p / suma; });
+    }
+    var trozos = items.map(function (it, n) {
+      var largo = partes[n] * C;
       var hueco = items.length > 1 ? Math.min(2, largo / 2) : 0;
       var s = '<circle class="trozo" data-accion="cat" data-id="' + CH.esc(it.id) + '" cx="110" cy="110" r="' + R + '" fill="none" stroke="' + it.color +
         '" stroke-width="52" stroke-dasharray="' + (largo - hueco).toFixed(2) + ' ' + (C - largo + hueco).toFixed(2) +
