@@ -6,7 +6,7 @@
   CH.estadoVacio = function () {
     return {
       version: 1,
-      conTabaco: true, iconos: [], movimientos: [],
+      conTabaco: true, conRegalos: true, iconos: [], movimientos: [],
       categorias: JSON.parse(JSON.stringify(CH.CATEGORIAS_INICIALES)),
       reglas: {},
       cobros: [],
@@ -34,6 +34,15 @@
     e.categorias.splice(i < 0 ? e.categorias.length : i, 0, { id: 'tabaco', nombre: 'Tabaco', icono: '🚬', color: '#7A6A5A' });
   }
 
+  // La categoría Regalos llega una sola vez, igual que Tabaco. Sin reglas: los regalos se marcan a mano.
+  function ponerRegalos(e) {
+    if (e.conRegalos) return;
+    e.conRegalos = true;
+    if (e.categorias.some(function (c) { return c.id === 'regalos' || c.nombre.trim().toLowerCase() === 'regalos'; })) return;
+    var i = e.categorias.findIndex(function (c) { return c.id === 'otros'; });
+    e.categorias.splice(i < 0 ? e.categorias.length : i, 0, { id: 'regalos', nombre: 'Regalos', icono: '🎁', color: '#C2569B' });
+  }
+
   CH.validarEstado = function (e) {
     if (!e || e.version !== 1 || !Array.isArray(e.movimientos) || !Array.isArray(e.categorias)) return null;
     var bien = e.movimientos.every(function (m) {
@@ -44,6 +53,7 @@
     if (!bien) return null;
     e.categorias.forEach(function (c) { c.icono = CH.limpiarIcono(c.icono) || '🏷️'; });
     ponerTabaco(e);
+    ponerRegalos(e);
     var base = CH.estadoVacio();
     Object.keys(base).forEach(function (k) { if (e[k] === undefined) e[k] = base[k]; });
     e.iconos = (Array.isArray(e.iconos) ? e.iconos : []).map(CH.limpiarIcono).filter(Boolean);

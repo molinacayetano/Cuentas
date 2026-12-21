@@ -18,6 +18,7 @@
     { id: 'impuestos', nombre: 'Impuestos y banco', icono: '🏛️', color: '#6B7A3A' },
     { id: 'efectivo', nombre: 'Efectivo', icono: '💶', color: '#8C6D1F' },
     { id: 'tabaco', nombre: 'Tabaco', icono: '🚬', color: '#7A6A5A' },
+    { id: 'regalos', nombre: 'Regalos', icono: '🎁', color: '#C2569B' },
     { id: 'otros', nombre: 'Otros', icono: '📦', color: '#8A8F98', fija: true },
     { id: 'sin', nombre: 'Sin organizar', icono: '❓', color: '#C3C8D0', fija: true }
   ];
